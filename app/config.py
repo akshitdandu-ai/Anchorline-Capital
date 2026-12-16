@@ -49,7 +49,8 @@ class Settings:
     llm_price_in: Decimal | None = None
     llm_price_out: Decimal | None = None
     sec_user_agent: str = ""
-    news_sources_enabled: list[str] = field(default_factory=lambda: ["sec_edgar_8k", "fed_press", "alpaca_news"])
+    news_sources_enabled: list[str] = field(default_factory=lambda: ["sec_edgar_8k", "fed_press", "alpaca_news", "sec_form4", "prnewswire", "fda_press", "finnhub_news"])
+    finnhub_api_key: str = ""
     mail_address: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
@@ -86,11 +87,12 @@ class Settings:
             anthropic_api_key=_env("ANTHROPIC_API_KEY"),
             llm_provider=_env("LLM_PROVIDER").lower(),
             gemini_api_key=_env("GEMINI_API_KEY"),
+            finnhub_api_key=_env("FINNHUB_API_KEY"),
             llm_model=_env("LLM_MODEL", ""),
             llm_price_in=_opt_decimal("LLM_PRICE_IN_PER_MTOK"),
             llm_price_out=_opt_decimal("LLM_PRICE_OUT_PER_MTOK"),
             sec_user_agent=_env("SEC_USER_AGENT"),
-            news_sources_enabled=[x.strip() for x in _env("NEWS_SOURCES_ENABLED", "sec_edgar_8k,fed_press,alpaca_news").split(",") if x.strip()],
+            news_sources_enabled=[x.strip() for x in _env("NEWS_SOURCES_ENABLED", "sec_edgar_8k,fed_press,alpaca_news,sec_form4,prnewswire,fda_press,finnhub_news").split(",") if x.strip()],
             mail_address=_env("MAIL_ADDRESS"),
             smtp_host=_env("SMTP_HOST"),
             smtp_port=int(_env("SMTP_PORT", "587")),

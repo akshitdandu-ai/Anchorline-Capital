@@ -26,7 +26,7 @@ from .news.ingest import ingest_items
 from .news.sources import REGISTRY
 from .news.tickers import TickerResolver
 from .policy import Policy
-from .news import linkcheck
+from .news import extra, linkcheck
 from .policy_store import current_policy, ensure_baseline, sync_operator_defaults
 from .ranking import score_candidate
 from .rationale import build_entry_rationale
@@ -143,9 +143,18 @@ def fetch_news(rt: Runtime, s: Session, policy: Policy, now: datetime) -> dict:
         return {"skipped": "ticker mapping unavailable; no news can be mapped to tickers"}
     jobs = {"sec_edgar_8k": lambda: fetchers.fetch_edgar(rt.getter, rt.settings.sec_user_agent),
             "fed_press": lambda: fetchers.fetch_fed(rt.getter),
-            "alpaca_news": lambda: fetchers.fetch_alpaca_news(rt.getter, rt.settings.alpaca_key_id, rt.settings.alpaca_secret_key)}
+            "alpaca_news": lambda: fetchers.fetch_alpaca_news(rt.getter, rt.settings.alpaca_key_id, rt.settings.alpaca_secret_key),
+            "sec_form4": lambda: extra.fetch_form4(rt.getter, rt.settings.sec_user_agent),
+            "prnewswire": lambda: extra.fetch_prnewswire(rt.getter),
+            "fda_press": lambda: extra.fetch_fda(rt.getter, resolver),
+            "finnhub_news": lambda: extra.fetch_finnhub(rt.getter, rt.settings.finnhub_api_key)}
     for sid, fn in jobs.items():
         if sid not in rt.settings.news_sources_enabled or (policy.allowed_sources is not None and sid not in policy.allowed_sources):
+            continue
+        if sid == "finnhub_news" and not rt.settings.finnhub_api_key:
+            continue                                     # optional source: silently off until a (free) key is set
+        if rt.deadline is not None and time.monotonic() > rt.deadline - 12:
+            stats[sid] = {"skipped": "time budget used up this tick"}
             continue
         try:
             items = fn()

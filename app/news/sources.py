@@ -18,6 +18,10 @@ ALLOWED_HOSTS = {
     "sec_edgar_8k": {"www.sec.gov", "data.sec.gov"},
     "fed_press": {"www.federalreserve.gov"},
     "alpaca_news": {"data.alpaca.markets"},
+    "sec_form4": {"www.sec.gov", "data.sec.gov"},
+    "prnewswire": {"www.prnewswire.com"},
+    "fda_press": {"www.fda.gov"},
+    "finnhub_news": {"finnhub.io"},
 }
 REGISTRY = [
     # id, name, category, endpoint, documented prior-tier reliability (NOT learned), fetch interval
@@ -25,6 +29,11 @@ REGISTRY = [
      "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&company=&dateb=&owner=include&start=0&count=100&output=atom", "0.90", 60),
     ("fed_press", "Federal Reserve press releases", "official_macro", "https://www.federalreserve.gov/feeds/press_all.xml", "0.95", 300),
     ("alpaca_news", "Alpaca news API (licensed feed)", "licensed_news", "https://data.alpaca.markets/v1beta1/news", "0.60", 60),
+    ("sec_form4", "SEC EDGAR Form 4 insider purchases", "primary_regulatory",
+     "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&company=&dateb=&owner=include&start=0&count=100&output=atom", "0.70", 300),
+    ("prnewswire", "PR Newswire company press releases", "company_release", "https://www.prnewswire.com/rss/news-releases-list.rss", "0.65", 120),
+    ("fda_press", "FDA press announcements", "regulator_news", "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml", "0.80", 600),
+    ("finnhub_news", "Finnhub market news", "licensed_news", "https://finnhub.io/api/v1/news?category=general", "0.50", 300),
 ]
 INTERESTING_8K_ITEMS = {"1.01", "1.02", "1.03", "2.01", "2.02", "2.05", "3.01", "4.02", "5.02", "8.01"}
 
