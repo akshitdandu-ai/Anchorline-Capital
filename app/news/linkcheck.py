@@ -35,6 +35,14 @@ def company_named(ticker: str, company_title: str | None, text: str) -> tuple[bo
     return False, f"story does not name the company behind {ticker} ({company_title})"
 
 
+BOT_BLOCK_CODES = (401, 403, 429)
+
+
+def is_bot_block(code: int | None, exc_name: str) -> bool:
+    """Publisher refused our automated request (not a missing page): 401/403/429, or a slow/closed connection. 404/410/5xx and paywalls still fail."""
+    return code in BOT_BLOCK_CODES or (code is None and any(k in (exc_name or "") for k in ("Timeout", "ConnectError", "RemoteProtocol")))
+
+
 def link_ok(code: int | None, page: str | None, headline: str) -> tuple[bool, str]:
     if code != 200 or not page:
         return False, f"link did not open (HTTP {code})"

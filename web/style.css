@@ -17,3 +17,7 @@ form.login{max-width:340px;margin:40px auto;display:grid;gap:10px}input{padding:
 .big{font-size:18px;line-height:1.6}.foot{max-width:1100px;margin:30px auto;padding:0 16px;color:var(--muted);font-size:12px}abbr{text-decoration:underline dotted;cursor:help}
 svg.chart{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}.sr{position:absolute;left:-9999px}
 @media (max-width:640px){.kpi .v{font-size:22px}th,td{padding:6px}}
+
+.people { display: inline-flex; gap: .4rem; margin-right: .75rem; }
+.people a { padding: .2rem .6rem; border: 1px solid currentColor; border-radius: 999px; text-decoration: none; font-size: .85rem; opacity: .75; }
+.people a[aria-current="page"] { opacity: 1; font-weight: 600; }

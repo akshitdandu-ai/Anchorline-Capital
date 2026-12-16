@@ -28,6 +28,16 @@ async function api(path, opts = {}) {
   return r.json();
 }
 const state = { user: null, view: null };
+// One address per person (open-access mode): /karthik, /owner, /family/family-01 ... /family/family-14. With sign-in, the account's own role decides.
+const PERSON_PATH = (v) => v === "investment_head" ? "/karthik" : v === "owner" ? "/owner" : v.startsWith("family:fam") ? "/family/family-" + v.slice(10) : "/";
+function pathPersona() {
+  const p = location.pathname.replace(/\/+$/, "");
+  if (p === "/karthik") return "investment_head";
+  if (p === "/owner") return "owner";
+  const m = p.match(/^\/family(?:\/family-(\d+))?$/);
+  return m ? "family:fam" + String(m[1] || "1").padStart(2, "0") : null;
+}
+{ const pp = pathPersona(); if (pp) localStorage.setItem("anc_view", pp); }
 const NAV = { investment_head: [["overview", "Overview"], ["trades", "Trades & evidence"], ["decisions", "Decisions & no-trades"], ["sources", "Sources & learning"], ["costs", "Daily costs"], ["system", "System"], ["status", "Status"], ["verify", "Verify"]],
   admin: [["overview", "Overview"], ["system", "System"], ["costs", "Daily costs"], ["status", "Status"], ["verify", "Verify"]], family_rep: [["family", "My family"], ["status", "Status"], ["verify", "Verify"]], owner: [["owner", "Summary"], ["status", "Status"], ["verify", "Verify"]] };
 
@@ -191,11 +201,15 @@ async function render() {
   if (state.user.open_access) {
     const fams = (await api("/api/families").catch(() => ({ families: [] }))).families;
     const cur = localStorage.getItem("anc_view") || "owner";
-    const sel = h("select", { "aria-label": "Choose which view to open", onchange: (e) => { localStorage.setItem("anc_view", e.target.value); state.user = null; state.view = null; render(); } },
+    const sel = h("select", { "aria-label": "Choose which view to open", onchange: (e) => { localStorage.setItem("anc_view", e.target.value); history.replaceState(null, "", PERSON_PATH(e.target.value)); state.user = null; state.view = null; render(); } },
       h("option", { value: "owner" }, "Owner summary (plain language)"), h("option", { value: "investment_head" }, "Investment Head (full evidence and costs)"),
       ...fams.map(f => h("option", { value: "family:" + f.id }, "Family: " + f.name)));
     sel.value = cur;
-    who.replaceChildren(h("label", { class: "muted" }, "View: "), sel);
+    const famFirst = fams[0] ? "/family/" + fams[0].slug : "/family";
+    const people = h("span", { class: "people", "aria-label": "Pages for each person" },
+      [["/karthik", "Karthik", cur === "investment_head"], [famFirst, "Family", cur.startsWith("family:")], ["/owner", "Owner", cur === "owner"]]
+        .map(([href, label, on]) => h("a", { href, "aria-current": on ? "page" : null }, label)));
+    who.replaceChildren(people, h("label", { class: "muted" }, " View: "), sel);
   } else {
     who.replaceChildren(h("span", { class: "muted" }, state.user.display_name + " "), h("button", { class: "btn", onclick: async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); state.user = null; render(); } }, "Sign out"));
   }

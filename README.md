@@ -5,7 +5,7 @@ USD 100,000 pretend capital, sessions 16–23 Dec 2026, six US trading days). No
 
 ## Status (honest)
 
-**Built and tested on synthetic/fake data (135 automated tests pass), then deployed on Vercel with a Neon Postgres database,
+**Built and tested on synthetic/fake data (138 automated tests pass), then deployed on Vercel with a Neon Postgres database,
 a free Gemini model, a Gmail mailbox (IMAP/SMTP) and an every-5-minutes external cron tick.** Confirmed live so far: database,
 scheduler ticks, mailbox login (IMAP), a test email sent (SMTP) and received, the Alpaca paper account read (ACTIVE, USD 100,000),
 Gemini structured analysis on synthetic input. **Not yet confirmed live: any Alpaca order, real news-feed payloads (EDGAR, Fed,

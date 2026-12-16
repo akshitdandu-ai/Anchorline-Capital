@@ -89,13 +89,13 @@ def test_family_sees_only_own_share_and_cannot_choose_another(client):
     seed_trade_and_snapshot(client.rt)
     login(client, "family1")
     r = client.get("/api/family?family_id=fam02&id=fam02").json()
-    assert r["family"] == "Family 1" and r["allocation_is_illustrative"] is True and r["no_internal_costs_or_other_families"] is True
-    assert "fam02" not in str(r) and "Family 2" not in str(r) and "cost" not in str(r).lower().replace("no_internal_costs_or_other_families", "")
+    assert r["family"] == "Family 01" and r["allocation_is_illustrative"] is True and r["no_internal_costs_or_other_families"] is True
+    assert "fam02" not in str(r) and "Family 02" not in str(r) and "cost" not in str(r).lower().replace("no_internal_costs_or_other_families", "")
     share = Decimal(r["share_pct"]) / 100
     assert Decimal(r["equity"]) == (Decimal("101000") * share).quantize(Decimal("0.01"))
     client.cookies.clear()
     login(client, "family2")
-    assert client.get("/api/family").json()["family"] == "Family 2"
+    assert client.get("/api/family").json()["family"] == "Family 02"
 
 
 def test_tampered_or_expired_cookie_rejected(client):
@@ -213,3 +213,23 @@ def test_verify_reports_running_commit(client, monkeypatch):
     monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "abc1234def")
     login(client, "karthik")
     assert client.get("/api/verify").json()["running_commit"] == "abc1234def"
+
+
+def test_each_person_has_an_address_and_family_split_is_illustrative_and_sums_to_100(open_client):
+    c = open_client
+    for path in ("/karthik", "/owner", "/family", "/family/family-01", "/family/family-14"):
+        r = c.get(path)
+        assert r.status_code == 200 and "Anchorline Capital" in r.text, path
+    fams = c.get("/api/families").json()["families"]
+    assert [f["slug"] for f in fams][:2] == ["family-01", "family-02"] and len(fams) == 14
+    total = Decimal(0)
+    shares = {}
+    for f in fams:
+        v = c.get("/api/family", headers={"x-anchorline-view": f"family:{f['id']}"}).json()
+        assert v["available"] is False or v["allocation_is_illustrative"] is True
+        shares[f["slug"]] = Decimal(c.get("/api/family", headers={"x-anchorline-view": f"family:{f['id']}"}).json().get("share_pct", "0"))
+    # no snapshot yet in this fixture, so read the allocation straight from the database
+    with db.session_scope() as s:
+        from app.queries import family_share
+        got = {f["slug"]: family_share(s, f["id"])["share_pct"] for f in fams}
+    assert sum(got.values()) == 100 and got["family-01"] == 14 and got["family-14"] == 2

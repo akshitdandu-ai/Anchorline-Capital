@@ -294,3 +294,35 @@ def test_alpaca_timestamps_keep_their_offset():
         assert _ts(raw).astimezone(timezone.utc) == want, raw
     assert _ts("2026-12-16T09:35:21-05:00").astimezone(timezone.utc) == datetime(2026, 12, 16, 14, 35, 21, tzinfo=timezone.utc)
     assert _ts("2026-12-16T14:35:21Z").utcoffset().total_seconds() == 0 and _ts(None) is None
+
+
+def test_bot_blocked_link_is_accepted_on_feed_text_but_real_failures_still_reject(monkeypatch):
+    from types import SimpleNamespace
+    from app import service
+    from app.models import NewsEvent
+
+    class R:
+        names = {"ACME": "Acme Corp"}
+    monkeypatch.setattr(service, "_load_resolver", lambda rt, s, now: R())
+
+    def ev(headline="Acme Corp wins a large contract", excerpt="Acme Corp announced a contract."):
+        return NewsEvent(ticker="ACME", headline=headline, excerpt=excerpt, canonical_url="https://example.com/story")
+
+    def run(getter, e=None):
+        e = e or ev()
+        return service._story_supports_ticker(SimpleNamespace(getter=getter), None, e, None), e
+
+    (ok, _), e = run(lambda *a, **k: (403, ""))
+    assert ok and "blocks automated access" in e.link_note               # accepted, with the caveat attached
+    for code in (401, 429):
+        assert run(lambda *a, c=code, **k: (c, ""))[0][0]
+    def boom(*a, **k):
+        raise TimeoutError("slow")
+    assert run(boom)[0][0]
+    # genuine failures stay rejected
+    for code in (404, 410, 500, 503):
+        assert not run(lambda *a, c=code, **k: (code if False else c, ""))[0][0]
+    # a blocked link never rescues a story that does not name the company
+    assert not run(lambda *a, **k: (403, ""), ev("Markets rally on rate hopes", "Stocks rose on Tuesday."))[0][0]
+    # and a normal 200 page is still fully checked
+    assert not run(lambda *a, **k: (200, "Subscribe to read this story " + "the and of to in for is on " * 80))[0][0]

@@ -1,6 +1,6 @@
 # Testing plan and status
 
-Run: `pip install -r requirements-dev.txt && python -m pytest -q` (135 tests at time of writing, all on SYNTHETIC/FAKE data).
+Run: `pip install -r requirements-dev.txt && python -m pytest -q` (138 tests at time of writing, all on SYNTHETIC/FAKE data).
 
 | Area | Covered by simulation | NOT verified live |
 |---|---|---|

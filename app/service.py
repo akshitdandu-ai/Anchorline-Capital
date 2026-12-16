@@ -184,8 +184,19 @@ def _story_supports_ticker(rt: Runtime, s: Session, ev: NewsEvent, now: datetime
     try:
         code, page = rt.getter("link_check", ev.canonical_url, {"User-Agent": "Mozilla/5.0 (compatible; AnchorlinePilot/1.0)", "Accept-Language": "en"})
     except Exception as ex:
+        if linkcheck.is_bot_block(None, type(ex).__name__):
+            return _accept_blocked_link(ev, f"fetch {type(ex).__name__}")
         return False, f"link could not be fetched ({type(ex).__name__})"
+    if linkcheck.is_bot_block(code, ""):
+        return _accept_blocked_link(ev, f"HTTP {code}")
     return linkcheck.link_ok(code, page, ev.headline or "")
+
+
+def _accept_blocked_link(ev: NewsEvent, what: str) -> tuple[bool, str]:
+    """The publisher refuses automated requests (a person can normally still open the page). The licensed feed's own text already named the
+    company (checked above), so the story stays usable, but the caveat travels with it into the audit log and the written reason."""
+    ev.link_note = f"the publisher's site blocks automated access ({what}), so the page could not be machine-checked; open the link in a browser to read it"
+    return True, "link blocks automated access; accepted on the feed's own text"
 
 
 def evaluate_and_enter(rt: Runtime, s: Session, policy: Policy, version: int, now: datetime) -> dict:
@@ -213,6 +224,8 @@ def evaluate_and_enter(rt: Runtime, s: Session, policy: Policy, version: int, no
                 s.commit()
                 out["rejected"] += 1
                 continue
+            if getattr(ev, "link_note", None):
+                audit(s, "link_unverified_accepted", {"event_id": ev.id, "ticker": ev.ticker, "note": ev.link_note})
         res = analyze_event(s, ev, rt.llm, now, rt.settings.llm_price_in, rt.settings.llm_price_out)
         if res.transient:
             out["llm_transient"] = res.reason

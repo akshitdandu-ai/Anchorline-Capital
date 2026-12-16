@@ -14,13 +14,33 @@ from .models import Family, FamilyAllocation, User, audit
 N_FAMILIES = 14   # brief mentions a 14-family pilot; allocation shares remain ILLUSTRATIVE until the client states them
 
 
+# ILLUSTRATIVE contributions (USD) summing to the 100,000 pilot capital, mirroring the reference build. Replace with the real figures.
+ILLUSTRATIVE_USD = [14000, 12000, 10500, 9500, 8500, 7500, 7000, 6500, 6000, 5500, 4500, 3500, 3000, 2000]
+assert len(ILLUSTRATIVE_USD) == N_FAMILIES and sum(ILLUSTRATIVE_USD) == 100000
+ILLUSTRATIVE_NOTE = "ILLUSTRATIVE split (USD 14,000 down to 2,000) for display only; the actual contributions have not been provided."
+
+
+def family_slug(fid: str) -> str:
+    return "family-" + fid[3:]          # fam01 -> family-01
+
+
 def seed_families(s: Session) -> None:
+    """Create families and keep ILLUSTRATIVE allocations current. An allocation marked as real (illustrative=False) is never touched."""
+    from sqlalchemy import select
+    from .clock import utcnow
     for i in range(1, N_FAMILIES + 1):
         fid = f"fam{i:02d}"
-        if s.get(Family, fid) is None:
-            s.add(Family(id=fid, name=f"Family {i}"))
-            s.add(FamilyAllocation(family_id=fid, share_pct=(Decimal(100) / N_FAMILIES).quantize(Decimal("0.0001")), illustrative=True,
-                                   note="ILLUSTRATIVE equal split (1/14) for display only; the actual allocation has not been provided."))
+        want = (Decimal(ILLUSTRATIVE_USD[i - 1]) / 1000).quantize(Decimal("0.0001"))
+        fam = s.get(Family, fid)
+        if fam is None:
+            s.add(Family(id=fid, name=f"Family {i:02d}"))
+            s.add(FamilyAllocation(family_id=fid, share_pct=want, illustrative=True, note=ILLUSTRATIVE_NOTE))
+            continue
+        if fam.name == f"Family {i}":
+            fam.name = f"Family {i:02d}"
+        latest = s.scalars(select(FamilyAllocation).where(FamilyAllocation.family_id == fid).order_by(FamilyAllocation.effective_from.desc())).first()
+        if latest is None or (latest.illustrative and Decimal(latest.share_pct) != want):
+            s.add(FamilyAllocation(family_id=fid, share_pct=want, illustrative=True, note=ILLUSTRATIVE_NOTE, effective_from=utcnow()))
     s.flush()
 
 

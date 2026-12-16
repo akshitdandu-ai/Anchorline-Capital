@@ -168,7 +168,7 @@ def family_view(s: Session, family_id: str, now: datetime) -> dict:
     def scale(x):
         return str((D(x) * f).quantize(D("0.01")))
     return {"available": True, "family": share["family"], "share_pct": str(share["share_pct"]), "allocation_is_illustrative": share["illustrative"],
-            "allocation_note": share["note"] or ("ILLUSTRATIVE equal split for display only; not an agreed allocation." if share["illustrative"] else None),
+            "allocation_note": share["note"] or ("ILLUSTRATIVE split for display only; not an agreed allocation." if share["illustrative"] else None),
             "initial_capital": str(cap.quantize(D("0.01"))), "equity": scale(p["equity"]), "cash": scale(p["cash"]), "pnl": scale(p["pnl"]),
             "pnl_pct": p["pnl_pct"], "day_pnl": scale(p["day_pnl"]), "as_of": p["as_of"], "age_seconds": p["age_seconds"],
             "positions": [{"symbol": x["symbol"], "qty": str((D(x["qty"]) * f).quantize(D("0.0001"))), "market_value": scale(x["mv"])} for x in p["positions"]],

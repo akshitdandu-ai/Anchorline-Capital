@@ -19,10 +19,11 @@ def build_entry_rationale(ev: NewsEvent, a: EventAnalysisModel, score: Decimal, 
         "exit_conditions": {"stop_loss_pct": str(policy.stop_loss_pct), "take_profit_pct": str(policy.take_profit_pct),
                             "thesis_invalidation": "contradicting material news", "time": "mandatory by close of session 3 / pilot end"},
         "risk_factors": a.risks, "ways_trade_could_fail": [a.counter_thesis] + a.contradictory_evidence,
-        "confidence": a.confidence, "score": str(score), "score_components": comps, "source_reliability_multiplier": str(source_mult),
+        "link_note": getattr(ev, "link_note", None), "confidence": a.confidence, "score": str(score), "score_components": comps, "source_reliability_multiplier": str(source_mult),
     }
     text = (f"BUY {ev.ticker} ({a.company_name}) because: {a.conclusion} | Event: \"{ev.headline}\" via {content['news_source']} "
             f"({ev.canonical_url}), published {content['event_published_at']}. Evidence: \"{a.evidence_excerpt}\" | Expected: {a.directional_bias}, "
             f"catalyst: {a.expected_catalyst}. Could fail because: {a.counter_thesis}. Exits: stop {policy.stop_loss_pct}% / target {policy.take_profit_pct}% / "
-            f"deadline session {policy.max_holding_sessions}. Score {score} (confidence {a.confidence}, source multiplier {source_mult}).")
+            f"deadline session {policy.max_holding_sessions}. Score {score} (confidence {a.confidence}, source multiplier {source_mult})."
+            + (f" Note: {content['link_note']}." if content["link_note"] else ""))
     return content, text

@@ -133,7 +133,7 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
         if u.id != "guest":
             raise HTTPException(403, "not available")
         with db.session_scope() as s:
-            return {"families": [{"id": f.id, "name": f.name} for f in s.scalars(select(models.Family).order_by(models.Family.name))]}
+            return {"families": [{"id": f.id, "name": f.name, "slug": bootstrap.family_slug(f.id)} for f in s.scalars(select(models.Family).order_by(models.Family.name))]}
 
     # ------------------------------------------------------------ Investment Head (Karthik) + admin: full evidence
     def ro(fn):
@@ -256,5 +256,13 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
 
         @app.get("/")
         def index():
+            return FileResponse(WEB / "index.html")
+
+        # One address per person (open-access mode picks the matching view; with sign-in these just open the app and the account's own role decides).
+        @app.get("/karthik")
+        @app.get("/owner")
+        @app.get("/family")
+        @app.get("/family/{slug}")
+        def person_page(slug: str = ""):
             return FileResponse(WEB / "index.html")
     return app
