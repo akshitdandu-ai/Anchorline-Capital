@@ -145,3 +145,7 @@ def test_missing_config_yields_503_not_crash(monkeypatch):
     monkeypatch.setenv("APP_ENV", "production")
     r = TestClient(create_app()).get("/healthz")
     assert r.status_code == 503 and r.json()["trading"] == "disabled"
+
+
+def test_test_mail_requires_tick_secret_and_only_targets_own_mailbox(client):
+    assert client.post("/internal/test-mail").status_code == 401

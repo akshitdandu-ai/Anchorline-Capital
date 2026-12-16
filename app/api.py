@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 
 from . import auth, bootstrap, clock, db, models, queries, scheduler
 from .config import ConfigError, Settings
+from .mail.outbound import send_once
 from .models import Snapshot, User
 
 log = logging.getLogger("anchorline.api")
@@ -212,6 +213,21 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
         with db.session_scope() as s:
             out = scheduler.run_due(rt(), s, now, budget_s=float(st.tick_budget_seconds))
         return {"at": now.isoformat(), **out}
+
+    @app.post("/internal/test-mail")
+    def test_mail(request: Request):
+        """Connectivity check: sends ONE clearly-labelled test message to the system mailbox's OWN address only (never to faculty)."""
+        _tick_auth(request)
+        r = rt()
+        if r.mail_out is None or not st.mail_address:
+            raise HTTPException(409, "mail not configured")
+        now = clock.utcnow()
+        with db.session_scope() as s:
+            row = send_once(s, r.mail_out, to=st.mail_address, subject="[TEST] Anchorline mail connectivity check - not a trade report",
+                            text="This is a connectivity test from the Anchorline Capital system. It contains no trading information.\n"
+                                 f"Sent at {now.isoformat()} UTC. If you can read this, outbound SMTP works.",
+                            html=None, idempotency_key=f"test-mail:{now.strftime('%Y%m%d%H%M')}", kind="test", now=now)
+            return {"status": row.status, "attempts": row.attempts, "receipt": row.provider_receipt, "to": "own mailbox only"}
 
     if WEB.exists():
         app.mount("/static", StaticFiles(directory=WEB), name="static")
