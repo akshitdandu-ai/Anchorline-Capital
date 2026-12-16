@@ -51,7 +51,7 @@ def gather(s: Session, session_date: date, now: datetime, kind: str = "preopen",
     late = None
     if scheduled_for is not None and (now - scheduled_for) > timedelta(minutes=10):
         late = f"LATE: scheduled for {clock.fmt_both(scheduled_for)}, actually generated {clock.fmt_both(now)}"
-    return {"late_note": late, "kind": kind, "session_date": session_date.isoformat(), "pilot_day": day_no, "generated_at": clock.fmt_both(now), "policy_version": ver,
+    return {"late_note": late, "kind": kind, "session_date": session_date.isoformat(), "pilot_day": day_no, "pilot_days_total": len(clock.pilot_sessions(pol.pilot_start, pol.pilot_end)), "generated_at": clock.fmt_both(now), "policy_version": ver,
             "window_since": clock.fmt_both(since), "portfolio": queries.portfolio(s, now), "round_trips": queries.round_trips(s), "buys": buys, "sells": sells,
             "closed": closed, "open": open_trades, "due_today": due_today, "no_trade": no_trade, "rejected_news": queries.rejected_news_summary(s, since),
             "policy_changes": policy_changes, "sources": queries.sources(s), "costs": queries.costs(s), "health": queries.health(s, now),
@@ -65,7 +65,7 @@ def render_text(g: dict) -> tuple[str, str]:
     subject = f"Anchorline Capital {title} report — {g['session_date']} (paper trading, not real money)"
     L: list[str] = []
     a = L.append
-    a(f"Anchorline Capital — {title} report for session {g['session_date']}" + (f" (pilot day {g['pilot_day']} of 5)" if g["pilot_day"] else ""))
+    a(f"Anchorline Capital — {title} report for session {g['session_date']}" + (f" (pilot day {g['pilot_day']} of {g['pilot_days_total']})" if g["pilot_day"] else ""))
     a(f"Generated {g['generated_at']}. PAPER trading with pretend USD 100,000; no real funds. Policy version in force: {g['policy_version']}. Covers activity since {g['window_since']}.")
     if g["gap_sessions_without_system_activity"]:
         a("")
