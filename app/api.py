@@ -86,7 +86,7 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
     @app.get("/readyz")
     def readyz():
         out = {"database": False, "paper_only": True, "broker_configured": bool(st.alpaca_key_id and st.alpaca_secret_key) or st.broker == "fake",
-               "llm_configured": bool(st.anthropic_api_key), "mail_out_configured": bool(st.smtp_host and st.smtp_user and st.smtp_password),
+               "llm_configured": bool(st.resolved_provider()), "llm_provider": st.resolved_provider() or None, "mail_out_configured": bool(st.smtp_host and st.smtp_user and st.smtp_password),
                "mail_in_configured": bool(st.imap_host and st.imap_user and st.imap_password), "auth_trust_configured": bool(st.trusted_authserv_ids),
                "sec_user_agent_configured": bool(st.sec_user_agent)}
         try:
@@ -178,7 +178,7 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
                     "jobs": [{"name": j.name, "key": j.run_key, "status": j.status, "due": j.due_at.isoformat(), "attempts": j.attempts, "error": j.last_error}
                              for j in s.scalars(select(models.Job).where(models.Job.name.notin_(("cycle", "mail"))).order_by(models.Job.due_at))],
                     "config": {"trading_mode": st.trading_mode, "broker_host": "paper-api.alpaca.markets", "market_data_feed": st.market_data_feed,
-                               "llm_model": st.llm_model, "control_sender": st.control_sender, "report_recipient": st.report_recipient}}
+                               "llm_model": st.resolved_model(), "control_sender": st.control_sender, "report_recipient": st.report_recipient}}
 
     # ------------------------------------------------------------ Family representative: own share only
     @app.get("/api/family")

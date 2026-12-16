@@ -62,6 +62,10 @@ Rules:
 Return only the JSON object that matches the schema."""
 
 
+class LLMTransient(RuntimeError):
+    """Rate limit / timeout / 5xx: retry later. The event is NOT consumed or rejected."""
+
+
 class LLM(Protocol):
     model: str
 
@@ -93,6 +97,7 @@ class AnalysisResult:
     ok: bool
     analysis: EventAnalysisModel | None
     reason: str | None
+    transient: bool = False
 
 
 def _norm(t: str) -> str:
@@ -159,6 +164,9 @@ def analyze_event(s: Session, ev: NewsEvent, llm: LLM, now: datetime, price_in: 
     try:
         raw, usage = llm.analyze(SYSTEM_PROMPT, build_user_prompt(ev))
         res = validate(raw, ev)
+    except LLMTransient as ex:
+        log.info("llm transient for %s: %s", ev.id, ex)
+        return AnalysisResult(False, None, f"llm transient: {ex}", transient=True)      # nothing persisted; retried next cycle
     except Exception as ex:   # LLM down / malformed JSON / refusal: no unsupported entry; exits are unaffected
         log.warning("analysis failed for %s: %s", ev.id, type(ex).__name__)
         res = AnalysisResult(False, None, f"llm unavailable or malformed: {type(ex).__name__}")

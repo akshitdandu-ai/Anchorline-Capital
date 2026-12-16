@@ -169,7 +169,14 @@ def evaluate_and_enter(rt: Runtime, s: Session, policy: Policy, version: int, no
     for ev in events:
         if out["analysed"] >= MAX_ANALYSES_PER_CYCLE or (rt.deadline is not None and time.monotonic() > rt.deadline):
             break
+        if ev.published_at is not None and (now - ev.published_at) > timedelta(hours=policy.event_max_age_hours):
+            ev.status, ev.reject_reason = "rejected", f"stale (> {policy.event_max_age_hours}h) before analysis"
+            s.commit()
+            continue
         res = analyze_event(s, ev, rt.llm, now, rt.settings.llm_price_in, rt.settings.llm_price_out)
+        if res.transient:
+            out["llm_transient"] = res.reason
+            break                                    # rate-limited/unavailable: stop spending calls this cycle
         if ev.status == "prefiltered_out" or res.reason == "already analyzed":
             continue
         out["analysed"] += 1

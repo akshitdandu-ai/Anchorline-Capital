@@ -42,6 +42,8 @@ class Settings:
     market_data_feed: str = "iex"      # iex (free) | sip
     broker: str = "alpaca"  # alpaca | fake (fake only in dev/test)
     anthropic_api_key: str = ""
+    llm_provider: str = ""             # anthropic | gemini (auto: gemini if only GEMINI_API_KEY is set)
+    gemini_api_key: str = ""
     llm_model: str = "claude-opus-5-5"
     llm_price_in: Decimal | None = None
     llm_price_out: Decimal | None = None
@@ -80,7 +82,9 @@ class Settings:
             market_data_feed=_env("MARKET_DATA_FEED", "iex").lower(),
             broker=_env("BROKER", "alpaca"),
             anthropic_api_key=_env("ANTHROPIC_API_KEY"),
-            llm_model=_env("LLM_MODEL", "claude-opus-5-5"),
+            llm_provider=_env("LLM_PROVIDER").lower(),
+            gemini_api_key=_env("GEMINI_API_KEY"),
+            llm_model=_env("LLM_MODEL", ""),
             llm_price_in=_opt_decimal("LLM_PRICE_IN_PER_MTOK"),
             llm_price_out=_opt_decimal("LLM_PRICE_OUT_PER_MTOK"),
             sec_user_agent=_env("SEC_USER_AGENT"),
@@ -104,6 +108,16 @@ class Settings:
         )
         s.validate()
         return s
+
+    def resolved_provider(self) -> str:
+        if self.llm_provider in ("anthropic", "gemini"):
+            return self.llm_provider
+        if self.anthropic_api_key:
+            return "anthropic"
+        return "gemini" if self.gemini_api_key else ""
+
+    def resolved_model(self) -> str:
+        return self.llm_model or ("gemini-2.5-flash" if self.resolved_provider() == "gemini" else "claude-opus-5-5")
 
     def validate(self) -> None:
         assert_paper_only(self)

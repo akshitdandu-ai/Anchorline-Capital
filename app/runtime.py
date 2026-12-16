@@ -13,9 +13,13 @@ def build_runtime(st: Settings) -> Runtime:
         from .broker.alpaca import AlpacaPaperBroker
         broker = AlpacaPaperBroker(st)
     llm = None
-    if st.anthropic_api_key:
+    prov = st.resolved_provider()
+    if prov == "anthropic" and st.anthropic_api_key:
         from .analyst import AnthropicLLM
-        llm = AnthropicLLM(st.llm_model, st.anthropic_api_key)
+        llm = AnthropicLLM(st.resolved_model(), st.anthropic_api_key)
+    elif prov == "gemini" and st.gemini_api_key:
+        from .llm_gemini import GeminiLLM
+        llm = GeminiLLM(st.resolved_model(), st.gemini_api_key)
     mail_in = mail_out = None
     if st.smtp_host and st.smtp_user and st.smtp_password:
         from .mail.smtp_imap import SmtpOutbound
