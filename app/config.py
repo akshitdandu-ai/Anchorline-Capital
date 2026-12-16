@@ -117,7 +117,7 @@ class Settings:
         return "gemini" if self.gemini_api_key else ""
 
     def resolved_model(self) -> str:
-        return self.llm_model or ("gemini-2.5-flash" if self.resolved_provider() == "gemini" else "claude-opus-5-5")
+        return self.llm_model or ("gemini-3.1-flash-lite" if self.resolved_provider() == "gemini" else "claude-opus-5-5")
 
     def validate(self) -> None:
         assert_paper_only(self)

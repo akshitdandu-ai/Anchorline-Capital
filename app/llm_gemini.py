@@ -11,6 +11,9 @@ from .analyst import EventAnalysisModel, LLMTransient
 
 HOST = "generativelanguage.googleapis.com"
 BASE = f"https://{HOST}/v1beta/models"
+# Chosen by LIVE test with the pilot key (synthetic text, schema-valid output). 2.5-* returned 404 for this key; bigger models timed out/503.
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
+DEFAULT_FALLBACKS = ("gemini-3.5-flash-lite", "gemini-3-flash-preview")
 
 
 def _schema_hint() -> str:
@@ -33,7 +36,7 @@ class ModelUnavailable(RuntimeError):
 
 class GeminiLLM:
     def __init__(self, model: str, api_key: str, client: httpx.Client | None = None, timeout: float = 25.0,
-                 fallbacks: tuple[str, ...] = ("gemini-2.5-flash-lite", "gemini-2.0-flash")):
+                 fallbacks: tuple[str, ...] = DEFAULT_FALLBACKS):
         if not api_key:
             raise ValueError("GEMINI_API_KEY missing")
         self.model, self._key = model, api_key
