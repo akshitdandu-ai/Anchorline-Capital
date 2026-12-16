@@ -56,11 +56,24 @@ _engine: Engine | None = None
 _Session: sessionmaker | None = None
 
 
+def normalize_url(url: str) -> str:
+    """Neon/Heroku style postgres:// or postgresql:// -> SQLAlchemy psycopg3 driver."""
+    for pre in ("postgres://", "postgresql://"):
+        if url.startswith(pre):
+            return "postgresql+psycopg://" + url[len(pre):]
+    return url
+
+
 def init_engine(url: str) -> Engine:
     global _engine, _Session
+    url = normalize_url(url)
     kw = {"future": True, "pool_pre_ping": True}
     if url.startswith("sqlite"):
         kw["connect_args"] = {"check_same_thread": False}
+    else:
+        # Neon's pooler (pgbouncer, transaction mode) cannot reuse server-side prepared statements; serverless => small pool
+        kw["connect_args"] = {"prepare_threshold": None, "connect_timeout": 15}
+        kw.update(pool_size=3, max_overflow=2, pool_recycle=240)
     _engine = create_engine(url, **kw)
     if url.startswith("sqlite"):
         @event.listens_for(_engine, "connect")

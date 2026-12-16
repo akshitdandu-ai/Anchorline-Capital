@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import db, models
+from app.api import create_app
+from app.config import Settings
+from app.broker.fake import FakeBroker
+from app.mail.fake import FakeMail
+from app import service
+from tests.conftest import T0
+
+H = {"x-requested-with": "anchorline"}
+PW = {"KARTHIK": "karthik-test-pw-1", "ANAND": "anand-test-pw-12", "ADMIN": "admin-test-pw-123", "FAMILY1": "family1-test-pw-1", "FAMILY2": "family2-test-pw-1"}
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    for k, v in PW.items():
+        monkeypatch.setenv(f"BOOTSTRAP_PASSWORD_{k}", v)
+    st = Settings(app_env="test", broker="fake", database_url=f"sqlite:///{tmp_path}/api.db", session_secret="x" * 32, tick_secret="t" * 32,
+                  control_sender="squad_1@pg27.mesaschool.co", trusted_authserv_ids=["mx.google.com"])
+    b = FakeBroker(now=T0)
+    mail = FakeMail()
+    rt = service.Runtime(settings=st, broker=b, llm=None, mail_in=mail, mail_out=mail, getter=None)
+    app = create_app(st, rt)
+    with TestClient(app) as c:
+        c.rt = rt
+        assert c.get("/readyz").status_code == 200      # forces engine init for THIS database before tests seed rows
+        yield c
+
+
+def login(client, user):
+    r = client.post("/api/login", json={"username": user, "password": PW[user.upper()]}, headers=H)
+    assert r.status_code == 200, r.text
+    return client
+
+
+def seed_trade_and_snapshot(rt):
+    with db.session_scope() as s:
+        service.seed_sources(s)
+        s.add(models.Snapshot(taken_at=T0, session_date="2026-12-16", cash=Decimal("90000"), equity=Decimal("101000"), buying_power=Decimal("400000"),
+                              long_market_value=Decimal("11000"), positions=[{"symbol": "AAPL", "qty": "50", "avg": "100", "mv": "5500", "upl": "500"}], source="fixture"))
+        t = models.Trade(ticker="AAPL", state="closed", entry_session="2026-12-16", exit_deadline_session="2026-12-18", net_pnl=Decimal("20"), return_pct=Decimal("1.2"), exit_reason="take_profit")
+        s.add(t); s.flush()
+        s.add(models.TradeRationale(trade_id=t.id, kind="entry", content={"x": 1}, text="BUY AAPL because fixture", source_url="https://www.sec.gov/x"))
+
+
+def test_health_and_readiness_leak_nothing(client):
+    assert client.get("/healthz").json() == {"ok": True, "mode": "paper"}
+    r = client.get("/readyz").json()
+    assert r["database"] is True and r["llm_configured"] is False and r["ready_to_trade"] is False
+    assert "key" not in str(r).lower().replace("broker_configured", "")
+
+
+def test_login_required_and_csrf(client):
+    assert client.get("/api/overview").status_code == 401
+    assert client.post("/api/login", json={"username": "karthik", "password": PW["KARTHIK"]}).status_code == 403   # no CSRF header
+    assert client.post("/api/login", json={"username": "karthik", "password": "wrong"}, headers=H).status_code == 401
+
+
+def test_lockout_after_repeated_failures(client):
+    for _ in range(5):
+        client.post("/api/login", json={"username": "karthik", "password": "nope-nope-nope"}, headers=H)
+    r = client.post("/api/login", json={"username": "karthik", "password": PW["KARTHIK"]}, headers=H)
+    assert r.status_code == 401        # locked even with the right password
+
+
+def test_roles_are_enforced(client):
+    seed_trade_and_snapshot(client.rt)
+    login(client, "karthik")
+    assert client.get("/api/trades").status_code == 200 and client.get("/api/costs").status_code == 200
+    client.post("/api/logout", headers=H); client.cookies.clear()
+    login(client, "anand")
+    assert client.get("/api/owner").status_code == 200
+    for p in ("/api/trades", "/api/costs", "/api/system", "/api/decisions", "/api/family"):
+        assert client.get(p).status_code == 403, p
+    client.cookies.clear()
+    login(client, "family1")
+    for p in ("/api/trades", "/api/costs", "/api/system", "/api/overview", "/api/sources"):
+        assert client.get(p).status_code == 403, p
+
+
+def test_family_sees_only_own_share_and_cannot_choose_another(client):
+    seed_trade_and_snapshot(client.rt)
+    login(client, "family1")
+    r = client.get("/api/family?family_id=fam02&id=fam02").json()
+    assert r["family"] == "Family 1" and r["allocation_is_illustrative"] is True and r["no_internal_costs_or_other_families"] is True
+    assert "fam02" not in str(r) and "Family 2" not in str(r) and "cost" not in str(r).lower().replace("no_internal_costs_or_other_families", "")
+    share = Decimal(r["share_pct"]) / 100
+    assert Decimal(r["equity"]) == (Decimal("101000") * share).quantize(Decimal("0.01"))
+    client.cookies.clear()
+    login(client, "family2")
+    assert client.get("/api/family").json()["family"] == "Family 2"
+
+
+def test_tampered_or_expired_cookie_rejected(client):
+    login(client, "karthik")
+    tok = client.cookies.get("anc_session")
+    client.cookies.clear()
+    client.cookies.set("anc_session", tok[:-3] + "AAA")
+    assert client.get("/api/me").status_code == 401
+    from app import auth
+    assert auth.read_token("x" * 32, tok, now=10 ** 11) is None
+
+
+def test_overview_labels_simulated_data_and_no_fabrication(client):
+    login(client, "karthik")
+    o = client.get("/api/overview").json()
+    assert o["portfolio"]["available"] is False and "no broker snapshot" in o["portfolio"]["reason"]
+    seed_trade_and_snapshot(client.rt)
+    o = client.get("/api/overview").json()
+    assert o["simulated"] is True and Decimal(o["portfolio"]["pnl"]) == 1000
+
+
+def test_tick_requires_secret_and_is_paper_safe(client):
+    assert client.post("/internal/tick").status_code == 401
+    assert client.post("/internal/tick", headers={"x-tick-secret": "wrong" * 5}).status_code == 401
+    r = client.post("/internal/tick", headers={"authorization": "Bearer " + "t" * 32})
+    assert r.status_code == 200 and "ran" in r.json()
+
+
+def test_security_headers(client):
+    r = client.get("/healthz")
+    assert r.headers["x-frame-options"] == "DENY" and "default-src 'self'" in r.headers["content-security-policy"]
+
+
+def test_no_user_created_without_env_password(tmp_path, monkeypatch):
+    for k in PW:
+        monkeypatch.delenv(f"BOOTSTRAP_PASSWORD_{k}", raising=False)
+    st = Settings(app_env="test", broker="fake", database_url=f"sqlite:///{tmp_path}/n.db", session_secret="x" * 32)
+    app = create_app(st, None)
+    with TestClient(app) as c:
+        assert c.get("/readyz").status_code == 200
+        with db.session_scope() as s:
+            assert s.query(models.User).count() == 0

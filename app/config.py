@@ -33,6 +33,7 @@ class Settings:
     database_url: str = "sqlite:///./anchorline.db"
     session_secret: str = ""
     tick_secret: str = ""
+    tick_budget_seconds: int = 50
     trading_mode: str = "paper"
     alpaca_base_url: str = f"https://{PAPER_HOST}"
     alpaca_data_url: str = f"https://{DATA_HOST}"
@@ -70,6 +71,7 @@ class Settings:
             database_url=_env("DATABASE_URL", "sqlite:///./anchorline.db"),
             session_secret=_env("SESSION_SECRET"),
             tick_secret=_env("TICK_SECRET"),
+            tick_budget_seconds=int(_env("TICK_BUDGET_SECONDS", "50")),
             trading_mode=_env("TRADING_MODE", "paper"),
             alpaca_base_url=_env("ALPACA_BASE_URL", f"https://{PAPER_HOST}").rstrip("/"),
             alpaca_data_url=_env("ALPACA_DATA_URL", f"https://{DATA_HOST}").rstrip("/"),
