@@ -28,9 +28,11 @@ class Policy(BaseModel):
     # sizing / exposure
     max_position_pct: Decimal = Decimal("10")
     target_position_pct: Decimal = Decimal("8")
-    cash_reserve_pct: Decimal = Decimal("5")
-    max_open_positions: int = 6
-    max_total_exposure_pct: Decimal = Decimal("80")
+    cash_reserve_pct: Decimal = Decimal("15")      # reference build: 15% cash floor (stricter than the brief; hard minimum stays 1%)
+    max_open_positions: int = 14
+    max_total_exposure_pct: Decimal = Decimal("85")
+    base_position_pct: Decimal = Decimal("5.5")     # size = base x (0.5 + conviction) x (0.5 + source trust), capped by target/max
+    min_source_trust: Decimal = Decimal("0.35")     # a source that keeps being wrong (after >=3 observations) cannot cause a trade
     sector_cap_pct: Decimal = Decimal("25")
     slippage_buffer_bps: Decimal = Decimal("30")
     risk_per_trade_pct: Decimal = Decimal("0.5")    # equity at risk if stop is hit

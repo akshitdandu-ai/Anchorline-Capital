@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
@@ -39,7 +40,8 @@ def sync_operator_defaults(s: Session, now: datetime) -> PolicyVersion | None:
     row = latest_row(s)
     if row is None or row.source != "baseline":
         return None
-    want = {"pilot_start": PILOT_WINDOW[0], "pilot_end": PILOT_WINDOW[1], "max_holding_sessions": 2}
+    want = {"pilot_start": PILOT_WINDOW[0], "pilot_end": PILOT_WINDOW[1], "max_holding_sessions": 2,
+            "cash_reserve_pct": Decimal("15"), "max_open_positions": 14, "max_total_exposure_pct": Decimal("85")}
     have = Policy(**row.values)
     changes = {k: v for k, v in want.items() if getattr(have, k) != v}
     if not changes:

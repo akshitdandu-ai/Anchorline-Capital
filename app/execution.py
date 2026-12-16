@@ -40,6 +40,8 @@ class Candidate:
     rationale_text: str
     source_url: str
     source_reliability: dict
+    conviction: Decimal | None = None   # analyst confidence 0..1 (for trust-weighted sizing)
+    trust: Decimal | None = None        # source trust 0..1 (Beta mean)
 
 
 @dataclass
@@ -141,7 +143,7 @@ class Executor:
             return None, reasons
         slip = policy.slippage_buffer_bps / Decimal(10000)
         limit = q2(quote.ask * (Decimal(1) + slip))
-        decision = size_buy(state, policy, t, c.sector, limit, c.score)
+        decision = size_buy(state, policy, t, c.sector, limit, c.score, conviction=c.conviction, trust=c.trust)
         if not decision.approved:
             return None, decision.reasons
 
@@ -171,7 +173,7 @@ class Executor:
             fresh = self.portfolio_state(s, policy, now)
             fresh.exposure_by_ticker[t] = fresh.exposure_by_ticker.get(t, ZERO) - decision.notional
             fresh.reserved_buys -= decision.notional
-            recheck = size_buy(fresh, policy, t, c.sector, limit, c.score)
+            recheck = size_buy(fresh, policy, t, c.sector, limit, c.score, conviction=c.conviction, trust=c.trust)
             if not recheck.approved or recheck.qty < decision.qty:
                 return self._fail_entry(s, trade, order, ["pre-submit recheck failed: " + "; ".join(recheck.reasons or ["size shrank"])]), ["pre-submit recheck failed"]
         except BrokerError as ex:

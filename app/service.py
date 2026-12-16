@@ -228,6 +228,11 @@ def evaluate_and_enter(rt: Runtime, s: Session, policy: Policy, version: int, no
         analysis_row = s.scalars(select(EventAnalysis).where(EventAnalysis.event_id == ev.id)).first()
         opp = Opportunity(event_id=ev.id, analysis_id=analysis_row.id if analysis_row else None, session_date=sess, ticker=ev.ticker, components=sc.components,
                           score=sc.score, source_multiplier=mult, decision=sc.decision, reasons=list(sc.reasons))
+        trust, obs = learning.source_trust(s, ev.source_id)
+        if obs >= learning.MIN_OBS and trust < policy.min_source_trust:
+            opp.decision = "NO_TRADE"
+            opp.reasons = list(opp.reasons) + [f"source trust {trust:.2f} below the {policy.min_source_trust} floor after {obs} observations"]
+            sc.decision = "NO_TRADE"
         s.add(opp)
         s.flush()
         if sc.decision != "BUY":
@@ -235,7 +240,8 @@ def evaluate_and_enter(rt: Runtime, s: Session, policy: Policy, version: int, no
             continue
         content, text = build_entry_rationale(ev, a, sc.score, sc.components, policy, mult)
         cands.append((Candidate(ticker=ev.ticker, sector=ev.sector, event_id=ev.id, opportunity_id=opp.id, score=sc.score, rationale=content,
-                                rationale_text=text, source_url=ev.canonical_url, source_reliability={ev.source_id: str(mult)}), opp))
+                                rationale_text=text, source_url=ev.canonical_url, source_reliability={ev.source_id: str(mult)},
+                               conviction=Decimal(str(a.confidence)), trust=trust), opp))
     s.commit()
     out["candidates"] = len(cands)
     for c, opp in sorted(cands, key=lambda x: x[0].score, reverse=True):

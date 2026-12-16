@@ -69,7 +69,8 @@ def halt_reasons(state: PortfolioState, policy: Policy) -> list[str]:
 
 
 def size_buy(state: PortfolioState, policy: Policy, ticker: str, sector: str | None,
-             limit_price: Decimal, score: Decimal, stop_pct: Decimal | None = None) -> SizeDecision:
+             limit_price: Decimal, score: Decimal, stop_pct: Decimal | None = None,
+             conviction: Decimal | None = None, trust: Decimal | None = None) -> SizeDecision:
     d = SizeDecision(False)
     E, C = state.equity, state.cash
     if E <= 0 or limit_price <= 0:
@@ -94,6 +95,8 @@ def size_buy(state: PortfolioState, policy: Policy, ticker: str, sector: str | N
     span = Decimal(1) - policy.min_score
     scale = Decimal("0.5") + Decimal("0.5") * max(ZERO, min(Decimal(1), (score - policy.min_score) / span)) if span > 0 else Decimal(1)
     b_scaled = b_target * scale
+    if conviction is not None and trust is not None:     # reference-build sizing: base x (0.5 + conviction) x (0.5 + trust); target/cap still bind below
+        b_scaled = policy.base_position_pct * (Decimal("0.5") + max(ZERO, min(Decimal(1), conviction))) * (Decimal("0.5") + max(ZERO, min(Decimal(1), trust))) * E / PCT - existing
 
     terms = {"target": b_target, "hard_cap": b_cap, "cash": b_cash, "total_exposure": b_total,
              "risk_budget": b_risk, "score_scaled_target": b_scaled}

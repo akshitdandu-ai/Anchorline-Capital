@@ -44,6 +44,12 @@ def get_stat(s: Session, source_id: str) -> SourceStat:
     return st
 
 
+def source_trust(s: Session, source_id: str) -> tuple[Decimal, Decimal]:
+    """(Beta mean in [0,1], observations). Neutral 0.5 with 0 observations."""
+    st = s.get(SourceStat, source_id)
+    return (reliability(st.alpha, st.beta), st.observations) if st else (D("0.5"), D("0"))
+
+
 def source_multiplier(s: Session, source_id: str) -> Decimal:
     st = s.get(SourceStat, source_id)
     return st.multiplier if st else D("1")

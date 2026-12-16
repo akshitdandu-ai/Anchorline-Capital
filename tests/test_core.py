@@ -270,3 +270,16 @@ def test_email_changed_policy_is_never_overridden_by_operator_sync(session):
     session.commit()
     assert sync_operator_defaults(session, now) is None
     assert current_policy(session)[0].max_holding_sessions == 1
+
+
+def test_trust_weighted_sizing_base_x_conviction_x_trust():
+    st = state()                                                                # 100k equity, plenty of cash
+    neutral = size_buy(st, Policy(), "MSFT", None, D(100), D("0.9"), conviction=D("0.8"), trust=D("0.5"))
+    assert neutral.approved and abs(neutral.notional - D(7150)) < D(100)         # 5.5% x 1.3 x 1.0 = 7.15% of 100k
+    low = size_buy(st, Policy(), "MSFT", None, D(100), D("0.9"), conviction=D("0.8"), trust=D("0.1"))
+    high = size_buy(st, Policy(), "MSFT", None, D(100), D("0.9"), conviction=D("0.8"), trust=D("0.9"))
+    weak = size_buy(st, Policy(), "MSFT", None, D(100), D("0.9"), conviction=D("0.2"), trust=D("0.5"))
+    assert low.notional < neutral.notional < high.notional                      # trust moves the size
+    assert weak.notional < neutral.notional                                    # so does conviction
+    assert high.notional <= D(8000)                                            # the 8% entry target (and 10% hard cap) still bind
+    assert Policy().cash_reserve_pct == D(15) and Policy().max_open_positions == 14 and Policy().min_source_trust == D("0.35")
