@@ -245,8 +245,27 @@ def verify_report(s: Session, commit: str | None, limit: int = 40) -> dict:
 
 
 # ------------------------------------------------------------------ landing / trade detail / rules / inbox (readable by every view)
+def benchmark_series(s: Session, snaps: list) -> dict | None:
+    """SPY (S&P 500 fund) rebased to the portfolio's value at the first snapshot that has a SPY price, so both lines start together.
+    Returns None unless there are at least two real SPY prices; nothing is interpolated or invented."""
+    from .models import BenchmarkPoint
+    pts = {b.taken_at: b for b in s.scalars(select(BenchmarkPoint).where(BenchmarkPoint.symbol == "SPY").order_by(BenchmarkPoint.taken_at))}
+    rows = [(sn, pts[sn.taken_at]) for sn in snaps if sn.taken_at in pts][-600:]
+    if len(rows) < 2:
+        return None
+    base_eq, base_px = rows[0][0].equity, rows[0][1].price
+    if not base_eq or not base_px:
+        return None
+    series = [{"t": sn.taken_at.isoformat(), "value": str((base_eq * b.price / base_px).quantize(D("0.01")))} for sn, b in rows]
+    last_sn, last_b = rows[-1]
+    return {"symbol": "SPY", "label": "S&P 500 (SPY fund)", "from": rows[0][0].taken_at.isoformat(), "series": series,
+            "spy_return_pct": str(((last_b.price / base_px - 1) * 100).quantize(D("0.01"))),
+            "portfolio_return_pct": str(((last_sn.equity / base_eq - 1) * 100).quantize(D("0.01"))),
+            "note": "SPY is the price of an S&P 500 index fund, read from Alpaca market data. The line is scaled to start at the same value as the portfolio."}
+
+
 def landing(s: Session, now: datetime, pilot_start, pilot_end, policy_version: int | None, control: dict | None = None) -> dict:
-    """Everything the overview page shows. Missing data stays None; nothing is invented (no benchmark series is shown because none is collected)."""
+    """Everything the overview page shows. Missing data stays None; nothing is invented (the SPY comparison appears only where a real SPY price was recorded)."""
     from .models import Order
     p = portfolio(s, now)
     p.pop("_first_today", None)
@@ -261,6 +280,7 @@ def landing(s: Session, now: datetime, pilot_start, pilot_end, policy_version: i
         largest = str((max(mvs) / eq * 100).quantize(D("0.1"))) if mvs and eq else None
     incidents = s.scalars(select(RiskIncident).where(RiskIncident.resolved_at.is_(None))).all()
     snaps = s.scalars(select(Snapshot).order_by(Snapshot.taken_at)).all()
+    bench = benchmark_series(s, snaps)
     sessions = clock.pilot_sessions(pilot_start, pilot_end)
     today = clock.current_session_date(now)
     c = control or {}
@@ -269,7 +289,7 @@ def landing(s: Session, now: datetime, pilot_start, pilot_end, policy_version: i
             "avg_hold_days": str(D(sum(holds) / len(holds)).quantize(D("0.1"))) if holds else None,
             "cash_pct": str((D(p["cash"]) / D(p["equity"]) * 100).quantize(D("0.1"))) if p.get("available") and D(p["equity"]) else None,
             "largest_position_pct": largest, "open_incidents": [{"kind": i.kind, "severity": i.severity} for i in incidents],
-            "series": [{"t": x.taken_at.isoformat(), "equity": str(x.equity)} for x in snaps[-600:]], "series_source": snaps[-1].source if snaps else None,
+            "series": [{"t": x.taken_at.isoformat(), "equity": str(x.equity)} for x in snaps[-600:]], "series_source": snaps[-1].source if snaps else None, "benchmark": bench,
             "pilot": {"start": str(pilot_start), "end": str(pilot_end), "sessions": [d.isoformat() for d in sessions], "today": today.isoformat() if today else None,
                       "day_no": (sessions.index(today) + 1) if today in sessions else None, "days_total": len(sessions), "market_open": clock.market_is_open(now),
                       "now": clock.fmt_both(now)},

@@ -89,21 +89,27 @@ const card = (title, ...kids) => h("section", { class: "card" }, title ? h("h2",
 function pageHead(title, lead, facts) { return h("div", { class: "head" }, h("h1", {}, title), lead ? h("p", {}, lead) : null, facts ? h("div", { class: "facts" }, facts) : null); }
 const note = (text, bad) => h("p", { class: "notice" + (bad ? " bad" : "") }, text);
 
-/* line chart of account value over time (only the real snapshots; no benchmark is drawn because none is collected) */
-function chart(points) {
+/* line chart of account value over time (only real snapshots), with the SPY / S&P 500 line when real SPY prices were recorded */
+function chart(points, bench) {
   const W = 640, H = 230, L = 58, R = 12, T = 12, B = 26;
   if (points.length < 2) return h("p", { class: "empty" }, "The chart appears once the account has been read at least twice (readings are taken while the market is open).");
   const ys = points.map(p => Number(p.equity)), ts = points.map(p => new Date(p.t).getTime());
-  let lo = Math.min(...ys), hi = Math.max(...ys); if (hi - lo < 50) { const m = (hi + lo) / 2; lo = m - 25; hi = m + 25; } const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
-  const x0 = Math.min(...ts), x1 = Math.max(...ts) || x0 + 1, X = (t) => L + (x1 === x0 ? 0 : (t - x0) / (x1 - x0)) * (W - L - R), Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const bs = bench && bench.series.length > 1 ? bench.series.map(p => Number(p.value)) : [], bts = bench && bs.length ? bench.series.map(p => new Date(p.t).getTime()) : [];
+  let lo = Math.min(...ys, ...bs), hi = Math.max(...ys, ...bs); if (hi - lo < 50) { const m = (hi + lo) / 2; lo = m - 25; hi = m + 25; } const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+  const x0 = Math.min(...ts, ...bts), x1 = Math.max(...ts, ...bts) || x0 + 1, X = (t) => L + (x1 === x0 ? 0 : (t - x0) / (x1 - x0)) * (W - L - R), Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const line = points.map((p, i) => `${i ? "L" : "M"}${X(ts[i]).toFixed(1)} ${Y(ys[i]).toFixed(1)}`).join(" ");
+  const bline = bs.length ? bs.map((v, i) => `${i ? "L" : "M"}${X(bts[i]).toFixed(1)} ${Y(v).toFixed(1)}`).join(" ") : "";
   const area = `${line} L${X(ts[ts.length - 1]).toFixed(1)} ${H - B} L${X(ts[0]).toFixed(1)} ${H - B} Z`;
   const day = (t) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", weekday: "short", day: "numeric", month: "short" }).format(new Date(t));
   const grid = [0, .5, 1].map(f => { const v = hi - f * (hi - lo), y = T + f * (H - T - B); return [s("line", { x1: L, x2: W - R, y1: y, y2: y, stroke: "rgba(255,255,255,.07)" }), s("text", { x: L - 8, y: y + 4, "text-anchor": "end", class: "lbl" }, "$" + Math.round(v).toLocaleString("en-US"))]; });
-  return h("div", { class: "chart" }, s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Account value from ${day(x0)} to ${day(x1)}, latest ${money(ys[ys.length - 1])}` },
+  const sg = (v) => (Number(v) >= 0 ? "+" : "") + Number(v).toFixed(2) + "%";
+  const legend = bs.length ? h("p", { class: "legend" }, h("span", { class: "sw acc" }), "Portfolio ", h("b", {}, sg(bench.portfolio_return_pct)), h("span", { class: "sw spy" }), "S&P 500 (SPY) ", h("b", {}, sg(bench.spy_return_pct)),
+    h("span", { class: "muted" }, " since " + new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(bench.from)) + " ET. " + bench.note)) : null;
+  return h("div", { class: "chart" }, s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Account value from ${day(x0)} to ${day(x1)}, latest ${money(ys[ys.length - 1])}` + (bs.length ? `; S&P 500 fund over the same time ${sg(bench.spy_return_pct)}, portfolio ${sg(bench.portfolio_return_pct)}` : "") },
     s("defs", {}, s("linearGradient", { id: "ga", x1: 0, y1: 0, x2: 0, y2: 1 }, s("stop", { offset: "0", "stop-color": "#17be62", "stop-opacity": ".45" }), s("stop", { offset: "1", "stop-color": "#17be62", "stop-opacity": "0" }))),
     ...grid.flat(), s("path", { d: area, fill: "url(#ga)" }), s("path", { d: line, fill: "none", stroke: "#1fc46b", "stroke-width": 2, "stroke-linejoin": "round" }),
-    s("text", { x: L, y: H - 6, class: "lbl" }, day(x0)), s("text", { x: W - R, y: H - 6, "text-anchor": "end", class: "lbl" }, day(x1))));
+    bs.length ? s("path", { d: bline, fill: "none", stroke: "#c9d1cc", "stroke-width": 1.6, "stroke-dasharray": "5 4", "stroke-linejoin": "round" }) : null,
+    s("text", { x: L, y: H - 6, class: "lbl" }, day(x0)), s("text", { x: W - R, y: H - 6, "text-anchor": "end", class: "lbl" }, day(x1))), legend);
 }
 
 function calendar(pilot) {
@@ -189,7 +195,7 @@ async function viewOverview() {
       h("div", { class: "stat" }, h("span", {}, "Portfolio value"), h("strong", {}, p.available ? money(p.equity, 0) : "—"), h("i", { class: tone(p.pnl) }, p.available ? pct(p.pnl_pct) : "")),
       h("div", { class: "stat" }, h("span", {}, "Completed trades"), h("strong", {}, rt.completed + " / " + rt.target), h("i", {}, d.open_positions + " open")),
       stats,
-      h("div", { class: "chartbox" }, h("h2", {}, "Account value over the pilot"), chart(d.series))));
+      h("div", { class: "chartbox" }, h("h2", {}, "Account value over the pilot"), chart(d.series, d.benchmark))));
   return h("div", {}, hero, h("div", { class: "panel" }, side, main));
 }
 

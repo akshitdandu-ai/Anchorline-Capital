@@ -279,6 +279,17 @@ class Snapshot(Base):
     source: Mapped[str] = mapped_column(String(12), default="broker")  # broker | fixture
 
 
+class BenchmarkPoint(Base):
+    """Price of the benchmark fund (SPY, an S&P 500 index fund) at the moment of an account snapshot.
+    source: 'quote' (read live with the snapshot) or 'bars' (filled in later from Alpaca's own 5-minute bars)."""
+    __tablename__ = "benchmark_points"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    taken_at: Mapped[datetime] = mapped_column(index=True)
+    symbol: Mapped[str] = mapped_column(String(12), default="SPY")
+    price: Mapped[Decimal] = mapped_column(Money)
+    source: Mapped[str] = mapped_column(String(8), default="quote")
+
+
 # ------------------------------------------------------------------ learning
 class SourceStat(Base):
     __tablename__ = "source_stats"

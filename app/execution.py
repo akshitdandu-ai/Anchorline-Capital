@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from . import clock
 from .broker.base import (ACTIVE_STATUSES, Broker, BrokerError, BrokerTimeout, BrokerUnavailable)
-from .models import AuditEvent, Fill, Order, RiskIncident, Snapshot, Trade, TradeRationale, audit
+from .models import AuditEvent, BenchmarkPoint, Fill, Order, RiskIncident, Snapshot, Trade, TradeRationale, audit
 from .money import ZERO, q2
 from .policy import Policy
 from .risk import PortfolioState, corrective_sell_qty, effective_cap_pct, entry_gate, size_buy
@@ -115,7 +115,40 @@ class Executor:
                                     "mv": str(p.market_value), "upl": str(p.unrealized_pl)} for p in pos],
                         source="broker" if not getattr(self.broker, "SIMULATED", False) else "fixture")
         s.add(snap)
+        self.record_benchmark(s, snap)
         return snap
+
+    BENCHMARK = "SPY"   # SPDR S&P 500 ETF: the usual stand-in for "the S&P 500" in a chart
+
+    def record_benchmark(self, s: Session, snap: Snapshot) -> None:
+        """Store SPY's price next to this snapshot so the chart can compare the portfolio with the market. Best effort:
+        a failure here never blocks a snapshot and never invents a value (the chart simply has fewer points)."""
+        try:
+            q = self.broker.get_quote(self.BENCHMARK)
+            px = q.last or ((q.bid + q.ask) / 2 if q.bid and q.ask else None)
+            if not px or px <= 0:
+                return
+            if s.scalars(select(BenchmarkPoint.id).limit(1)).first() is None:
+                self.backfill_benchmark(s, snap.taken_at)
+            s.add(BenchmarkPoint(taken_at=snap.taken_at, symbol=self.BENCHMARK, price=px, source="quote"))
+        except Exception as ex:           # noqa: BLE001 - deliberately never fatal
+            log.warning("benchmark price unavailable: %s", type(ex).__name__)
+
+    def backfill_benchmark(self, s: Session, until: datetime) -> int:
+        """First time only: give snapshots taken earlier (before this feature was live) a SPY price from Alpaca's own 5-minute bars,
+        using the last bar that had started at or before the snapshot (at most 10 minutes old). Anything without a bar is left empty."""
+        earlier = s.scalars(select(Snapshot).where(Snapshot.taken_at < until).order_by(Snapshot.taken_at)).all()
+        if not earlier:
+            return 0
+        bars = self.broker.get_bars(self.BENCHMARK, earlier[0].taken_at - timedelta(minutes=15), until, "5Min")
+        bars = sorted(bars, key=lambda b: b[0])
+        added = 0
+        for sn in earlier:
+            prior = [b for b in bars if b[0] <= sn.taken_at and sn.taken_at - b[0] <= timedelta(minutes=10)]
+            if prior and prior[-1][1] > 0:
+                s.add(BenchmarkPoint(taken_at=sn.taken_at, symbol=self.BENCHMARK, price=prior[-1][1], source="bars"))
+                added += 1
+        return added
 
     # ------------------------------------------------------------------ entries
     def try_enter(self, s: Session, c: Candidate, policy: Policy, policy_version: int, now: datetime) -> tuple[Trade | None, list[str]]:

@@ -194,6 +194,19 @@ class AlpacaPaperBroker:
                      prev_close=_d(prev.get("c")) or None, last=_d((snap.get("latestTrade") or {}).get("p")) or None,
                      day_volume=_d(daily.get("v")) or None)
 
+    def get_bars(self, symbol: str, start: datetime, end: datetime, timeframe: str = "5Min") -> list[tuple[datetime, Decimal]]:
+        """(bar start time, close) pairs, oldest first, from Alpaca's own market data. One page (up to 1000 bars) is enough for the pilot."""
+        feed = getattr(self.s, "market_data_feed", "iex")
+        r = self._data("/v2/stocks/bars", params={"symbols": symbol, "timeframe": timeframe, "feed": feed, "limit": 1000, "adjustment": "raw", "sort": "asc",
+                                                  "start": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                                  "end": end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        out = []
+        for b in ((r or {}).get("bars") or {}).get(symbol) or []:
+            ts = _ts(b.get("t"))
+            if ts is not None and b.get("c") is not None:
+                out.append((ts, _d(b["c"])))
+        return out
+
     def get_avg_dollar_volume(self, symbol: str, days: int = 20) -> Decimal | None:
         feed = getattr(self.s, "market_data_feed", "iex")
         r = self._data("/v2/stocks/bars", params={"symbols": symbol, "timeframe": "1Day", "limit": days, "feed": feed})

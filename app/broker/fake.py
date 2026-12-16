@@ -27,6 +27,7 @@ class FakeBroker:
         self.orders: dict[str, BrokerOrder] = {}
         self.fills: list[BrokerFill] = []
         self.quote_age_s = 0
+        self.bars: dict[str, list[tuple[datetime, Decimal]]] = {}   # symbol -> [(bar start, close)]
         self.is_open = True
         self.margin_multiplier = D("4")
         self.last_equity: Decimal | None = None
@@ -162,6 +163,10 @@ class FakeBroker:
     def list_fills(self, after=None):
         self._check_up()
         return list(self.fills)
+
+    def get_bars(self, symbol, start, end, timeframe="5Min"):
+        self._check_up()
+        return [(t, c) for t, c in self.bars.get(symbol, []) if start <= t <= end]
 
     def get_quote(self, symbol):
         self._check_up()

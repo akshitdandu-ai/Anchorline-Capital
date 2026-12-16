@@ -144,3 +144,8 @@ button, input, select { font: inherit; color: inherit; }
 .tradebar .tile strong { font-size: 26px; }
 .foot { max-width: 1240px; margin: 0 auto; padding: 0 24px 40px; font-size: 12.5px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+.legend{margin:10px 0 0;font-size:.85rem;color:var(--muted,#9aa8a0);line-height:1.6}
+.legend b{color:#e8f1ec;font-weight:600;margin-right:14px}
+.legend .sw{display:inline-block;width:18px;height:0;border-top:2px solid #1fc46b;vertical-align:middle;margin:0 6px 0 0}
+.legend .sw.spy{border-top:2px dashed #c9d1cc}

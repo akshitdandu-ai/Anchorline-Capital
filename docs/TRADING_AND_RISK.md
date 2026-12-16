@@ -14,4 +14,4 @@ Mandatory by close of session 3 (entry session = day 1) or pilot end; liquidatio
 Broker unavailable/unreconciled, clock skew > 120 s, unknown policy, unexplained broker position, daily-loss/drawdown halt, circuit breaker (3 consecutive cycle failures). Seeking 20 round trips never overrides any gate; **trades are never forced**.
 
 ## Known limits
-Scoring weights, thresholds and the learning prior are judgement, not fitted to data. Benchmark-adjusted outcomes are flagged unavailable. 20 round trips is unlikely given missed sessions (see below).
+Scoring weights, thresholds and the learning prior are judgement, not fitted to data. The dashboard chart compares the account with SPY (S&P 500 fund) for display only; trade scoring and learning do not use it, so benchmark-adjusted outcomes remain unavailable. 20 round trips is unlikely given missed sessions (see below).
