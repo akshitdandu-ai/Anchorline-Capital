@@ -161,6 +161,23 @@ def process_inbound(s: Session, raw: bytes, settings: Settings, mailer: Outbound
         audit(s, "email.unauthenticated", {"email_id": row.id, "evidence": auth.evidence})
         _incident(s, "unauthenticated_control_email", {"email_id": row.id, "evidence": auth.evidence}, now)
         return row
+    # 3b) exact control commands (identical text may legitimately repeat, so this precedes the replay guard)
+    cmd = re.sub(r"\s+", " ", clean_body(body).strip().rstrip(".!")).upper()
+    if cmd in ("PAUSE", "RESUME", "PAUSE AND CLOSE"):
+        row = _record(s, **base, kind="policy", status="applied", auth_result="verified", auth_evidence=auth.evidence, body_excerpt=cmd)
+        state = {"paused": cmd != "RESUME", "close_all": cmd == "PAUSE AND CLOSE", "since": now.isoformat(), "command": cmd, "email_id": row.id}
+        kv = s.get(KV, "control_state")
+        if kv is None:
+            s.add(KV(key="control_state", value=state))
+        else:
+            kv.value = state
+        audit(s, "control.command", {"command": cmd, "email_id": row.id})
+        row.outcome = {"command": cmd, "paused": state["paused"], "close_all": state["close_all"]}
+        _ack(s, mailer, settings, row, now,
+             {"PAUSE": "Paused: no new positions will be opened. Open positions keep their exits and stops. Send RESUME to continue.",
+              "RESUME": "Resumed: new positions may be opened again, subject to every rule.",
+              "PAUSE AND CLOSE": "Paused and closing: no new positions, and every open position will be sold at the next cycle while the market is open. Send RESUME to allow new entries again."}[cmd])
+        return row
     # 4) content-replay (same text, different message-id)
     prior = s.scalars(select(Email).where(Email.direction == "in", Email.content_hash == chash, Email.status.in_(["applied", "rejected"]))).first()
     excerpt = clean_body(body)[:1500]

@@ -210,3 +210,11 @@ def test_broker_outage_blocks_entries_but_reports_it(session, broker, policy):
     assert not rep.ok and "broker_state_unknown" in rep.entries_blocked
     t, why = enter(session, ex, cand(session), policy)
     assert t is None and any("unavailable" in w for w in why)
+
+
+def test_pause_and_close_sells_everything_immediately(session, broker, policy):
+    ex = Executor(broker)
+    t, _ = enter(session, ex, cand(session), policy)
+    broker.auto_fill_marketable(); ex.reconcile(session, policy, T0)
+    acts = ex.manage_exits(session, policy, T0, close_all=True)
+    assert any(a.get("action") == "exit_submitted" and a.get("reason") == "pause_and_close" for a in acts)

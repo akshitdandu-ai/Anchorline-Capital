@@ -416,7 +416,7 @@ class Executor:
         return n
 
     # ------------------------------------------------------------------ exits (never blocked by entry halts)
-    def manage_exits(self, s: Session, policy: Policy, now: datetime) -> list[dict]:
+    def manage_exits(self, s: Session, policy: Policy, now: datetime, close_all: bool = False) -> list[dict]:
         actions: list[dict] = []
         try:
             state = self.portfolio_state(s, policy, now)
@@ -450,6 +450,8 @@ class Executor:
                 if overdue or in_window:
                     reason, qty = "holding_deadline" if not overdue else "holding_deadline_overdue", net
                     force_market = overdue or (mtc is not None and mtc <= policy.market_exit_minutes_before_close and today == deadline)
+            if reason is None and close_all:                      # PAUSE AND CLOSE (authenticated control email): sell everything
+                reason, qty, force_market = "pause_and_close", net, True
             if reason is None and t.thesis_invalidated:
                 reason, qty = "thesis_invalidated", net
             if reason is None and quote is not None:

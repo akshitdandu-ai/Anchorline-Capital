@@ -219,3 +219,25 @@ def test_code_expires_and_five_wrong_codes_discard_the_pending_change(env, monke
     assert current_policy(s)[1] == 1
     r = run(env, mk(f"CONFIRM {good}", mid="<xz@x>"))
     assert current_policy(s)[1] == 1 and r.status in ("rejected", "ignored")
+
+
+def test_pause_resume_and_pause_and_close_commands(env):
+    from app.models import KV
+    s, mail = env
+    assert run(env, mk("PAUSE", mid="<p1@x>")).status == "applied"
+    assert s.get(KV, "pending_confirm") is None
+    st = s.get(KV, "control_state").value
+    assert st["paused"] and not st["close_all"] and "no new positions" in mail.sent[-1].text
+    assert run(env, mk("pause and close", mid="<p2@x>")).status == "applied" and s.get(KV, "control_state").value["close_all"]
+    assert run(env, mk("RESUME", mid="<p3@x>")).status == "applied"
+    st = s.get(KV, "control_state").value
+    assert not st["paused"] and not st["close_all"]
+    assert run(env, mk("PAUSE", mid="<p4@x>")).status == "applied" and s.get(KV, "control_state").value["paused"]   # identical text again still works
+
+
+def test_pause_from_unauthenticated_or_stranger_does_nothing(env):
+    from app.models import KV
+    s, mail = env
+    run(env, mk("PAUSE", mid="<pu1@x>", ar=None))
+    run(env, mk("PAUSE", mid="<pu2@x>", frm="attacker@evil.example"))
+    assert s.get(KV, "control_state") is None

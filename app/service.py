@@ -73,6 +73,11 @@ def _kv(s: Session, key: str, default: dict) -> dict:
     return dict(r.value) if r else dict(default)
 
 
+def control_state(s: Session) -> dict:
+    """{'paused': bool, 'close_all': bool, ...} set only by authenticated PAUSE / RESUME / PAUSE AND CLOSE emails."""
+    return _kv(s, "control_state", {"paused": False, "close_all": False})
+
+
 def _kv_set(s: Session, key: str, value: dict):
     r = s.get(KV, key)
     if r is None:
@@ -292,7 +297,7 @@ def run_cycle(rt: Runtime, s: Session, now: datetime) -> dict:
         block.append("broker clock unavailable")
     # exits always run when the broker is reachable
     try:
-        res["exits"] = rt.executor.manage_exits(s, policy, now)
+        res["exits"] = rt.executor.manage_exits(s, policy, now, close_all=bool(control_state(s).get("close_all")))
         rt.executor.cancel_stale_entries(s, policy, now)
         s.commit()
     except BrokerError as ex:
@@ -300,6 +305,8 @@ def run_cycle(rt: Runtime, s: Session, now: datetime) -> dict:
     br = breaker_state(s)
     if br["consecutive_failures"] >= BREAKER_THRESHOLD:
         block.append(f"circuit breaker open ({br['consecutive_failures']} consecutive cycle failures)")
+    if control_state(s).get("paused"):
+        block.append("paused by an authenticated control email (send RESUME to continue)")
     ok_window, why = entry_window(policy, now)
     if not ok_window:
         res["entries"] = {"skipped": why}
