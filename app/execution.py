@@ -151,7 +151,12 @@ class Executor:
                       exit_deadline_session=clock.exit_deadline_session(sess, policy.max_holding_sessions, policy.pilot_end).isoformat())
         s.add(trade)
         s.flush()
-        s.add(TradeRationale(trade_id=trade.id, kind="entry", content=c.rationale, text=c.rationale_text,
+        sizing = {"proposed_qty": str(decision.qty), "entry_limit_price": str(limit), "entry_price_reference_ask": str(quote.ask),
+                  "position_value": str(q2(decision.notional)), "pct_of_equity": str(q2(decision.notional / state.equity * PCT)),
+                  "expected_upside_pct": str(policy.take_profit_pct), "expected_downside_pct": str(policy.stop_loss_pct),
+                  "max_loss_at_stop_usd": str(q2(decision.notional * policy.stop_loss_pct / PCT)), "risk_budget": decision.budget}
+        s.add(TradeRationale(trade_id=trade.id, kind="entry", content={**c.rationale, "sizing": sizing},
+                             text=f"{c.rationale_text} | Size: {decision.qty} sh @ limit {limit} (~{sizing['pct_of_equity']}% of equity).",
                              source_url=c.source_url, source_reliability=c.source_reliability))
         audit(s, "trade_reserved", {"ticker": t, "qty": str(decision.qty), "limit": str(limit), "budget": decision.budget,
                                     "policy_version": policy_version}, correlation_id=trade.correlation_id)
