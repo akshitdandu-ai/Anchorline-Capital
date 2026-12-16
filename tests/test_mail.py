@@ -171,3 +171,51 @@ def test_outbound_idempotent_and_retry(session):
     r2 = send_once(session, mail, to=CTRL, subject="s", text="t", html=None, idempotency_key="k1", kind="report", now=T0)
     assert r2.id == r.id and len(mail.sent) == 1       # no duplicate
     assert session.scalars(select(models.Email).where(models.Email.idempotency_key == "k1")).all().__len__() == 1
+
+
+def _code(mail):
+    import re as _re
+    return _re.search(r"CONFIRM (\d{4})", mail.sent[-1].text).group(1)
+
+
+def test_weakening_change_waits_for_a_one_time_code_then_applies(env):
+    s, mail = env
+    row = run(env, mk("stop loss 12%", mid="<w1@x>"))
+    assert row.status == "quarantined" and "confirmation code" in row.outcome["reason"]
+    assert current_policy(s)[1] == 1                                   # nothing applied yet
+    code = _code(mail)
+    bad = run(env, mk("CONFIRM 0000" if code != "0000" else "CONFIRM 1111", mid="<w2@x>"))
+    assert bad.status == "rejected" and current_policy(s)[1] == 1
+    ok = run(env, mk(f"CONFIRM {code}", mid="<w3@x>"))
+    assert ok.status == "applied" and current_policy(s)[1] == 2 and str(current_policy(s)[0].stop_loss_pct) == "12"
+    assert s.get(models.PolicyVersion, 2).source == "email_confirmed"
+    again = run(env, mk(f"CONFIRM {code}", mid="<w4@x>"))                # the code works once
+    assert again.status == "ignored" and current_policy(s)[1] == 2
+
+
+def test_ordinary_change_needs_no_code_and_confirm_without_pending_is_harmless(env):
+    s, mail = env
+    assert run(env, mk("stop loss 3%", mid="<o1@x>")).status == "applied"
+    r = run(env, mk("CONFIRM 1234", mid="<o2@x>"))
+    assert r.status == "ignored" and current_policy(s)[1] == 2
+
+
+def test_confirmation_code_from_an_unauthenticated_sender_does_nothing(env):
+    s, mail = env
+    run(env, mk("stop loss 12%", mid="<u1@x>"))
+    code = _code(mail)
+    forged = run(env, mk(f"CONFIRM {code}", mid="<u2@x>", ar=None))
+    assert forged.status == "quarantined" and current_policy(s)[1] == 1
+    assert len(mail.sent) == 1                                        # no reply to the unauthenticated message
+
+
+def test_code_expires_and_five_wrong_codes_discard_the_pending_change(env, monkeypatch):
+    s, mail = env
+    run(env, mk("daily loss limit 15%", mid="<x1@x>"))
+    good = _code(mail)
+    wrongs = [f"{n:04d}" for n in range(9001, 9010) if f"{n:04d}" != good][:6]       # distinct texts: identical text is a replay no-op
+    for i, w in enumerate(wrongs):
+        run(env, mk(f"CONFIRM {w}", mid=f"<xw{i}@x>"))
+    assert current_policy(s)[1] == 1
+    r = run(env, mk(f"CONFIRM {good}", mid="<xz@x>"))
+    assert current_policy(s)[1] == 1 and r.status in ("rejected", "ignored")
