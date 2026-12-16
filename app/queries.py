@@ -190,7 +190,7 @@ def plain_summary(s: Session, now: datetime) -> dict:
     else:
         sentences.append("No account reading has been recorded yet, so there is no value to report.")
     sentences.append(f"{rt['completed']} trade(s) completed so far (wins {rt['wins']}, losses {rt['losses']}). The aim is 20, but the system never forces trades to hit a number.")
-    sentences.append(f"{open_n} position(s) are open right now; each must be sold within 3 trading days.")
+    sentences.append(f"{open_n} position(s) are open right now; each is sold within 2 trading days and never held over a weekend.")
     if last:
         sentences.append(f"Most recent completed trade: {last.ticker}, {last.return_pct:.2f}% ({last.exit_reason}).")
     inc = s.scalars(select(RiskIncident).where(RiskIncident.resolved_at.is_(None))).all()
@@ -242,3 +242,96 @@ def verify_report(s: Session, commit: str | None, limit: int = 40) -> dict:
                       "Compare the Positions page in Alpaca with the open positions on the Trades page here (ticker and quantity).",
                       "Compare Alpaca's account equity and cash with the Overview figures; they can differ by up to one refresh interval.",
                       "Every trade's news link and written reason is on the Trades page; open the link yourself to confirm the event is real and public."]}
+
+
+# ------------------------------------------------------------------ landing / trade detail / rules / inbox (readable by every view)
+def landing(s: Session, now: datetime, pilot_start, pilot_end, policy_version: int | None, control: dict | None = None) -> dict:
+    """Everything the overview page shows. Missing data stays None; nothing is invented (no benchmark series is shown because none is collected)."""
+    from .models import Order
+    p = portfolio(s, now)
+    p.pop("_first_today", None)
+    rt = round_trips(s)
+    closed = s.scalars(select(Trade).where(Trade.state == "closed", Trade.quarantined == False)).all()    # noqa: E712
+    holds = [(t.exit_at - t.entry_at).total_seconds() / 86400 for t in closed if t.entry_at and t.exit_at]
+    open_n = s.scalar(select(func.count()).select_from(Trade).where(Trade.state.in_(("open", "exit_pending", "partially_filled")))) or 0
+    largest = None
+    if p.get("available") and p.get("positions"):
+        eq = D(p["equity"])
+        mvs = [D(str(x.get("mv", 0))) for x in p["positions"]]
+        largest = str((max(mvs) / eq * 100).quantize(D("0.1"))) if mvs and eq else None
+    incidents = s.scalars(select(RiskIncident).where(RiskIncident.resolved_at.is_(None))).all()
+    snaps = s.scalars(select(Snapshot).order_by(Snapshot.taken_at)).all()
+    sessions = clock.pilot_sessions(pilot_start, pilot_end)
+    today = clock.current_session_date(now)
+    c = control or {}
+    return {"portfolio": p, "round_trips": rt, "open_positions": open_n,
+            "win_rate_pct": str((D(rt["wins"]) / D(rt["completed"]) * 100).quantize(D("1"))) if rt["completed"] else None,
+            "avg_hold_days": str(D(sum(holds) / len(holds)).quantize(D("0.1"))) if holds else None,
+            "cash_pct": str((D(p["cash"]) / D(p["equity"]) * 100).quantize(D("0.1"))) if p.get("available") and D(p["equity"]) else None,
+            "largest_position_pct": largest, "open_incidents": [{"kind": i.kind, "severity": i.severity} for i in incidents],
+            "series": [{"t": x.taken_at.isoformat(), "equity": str(x.equity)} for x in snaps[-600:]], "series_source": snaps[-1].source if snaps else None,
+            "pilot": {"start": str(pilot_start), "end": str(pilot_end), "sessions": [d.isoformat() for d in sessions], "today": today.isoformat() if today else None,
+                      "day_no": (sessions.index(today) + 1) if today in sessions else None, "days_total": len(sessions), "market_open": clock.market_is_open(now),
+                      "now": clock.fmt_both(now)},
+            "policy_version": policy_version, "control": {"paused": bool(c.get("paused")), "close_all": bool(c.get("close_all"))}}
+
+
+def trade_detail(s: Session, trade_id: str) -> dict | None:
+    from .models import Order, Fill
+    t = s.get(Trade, trade_id)
+    if t is None or t.state == "rejected":
+        return None
+    row = trade_row(s, t, full=True)
+    ev = s.get(NewsEvent, t.event_id) if t.event_id else None
+    opp = s.get(Opportunity, t.opportunity_id) if t.opportunity_id else None
+    src = s.get(NewsSource, ev.source_id) if ev else None
+    orders = s.scalars(select(Order).where(Order.trade_id == t.id).order_by(Order.created_at)).all()
+    row["news"] = ({"headline": ev.headline, "url": ev.canonical_url, "source": src.name if src else ev.source_id, "publisher": ev.publisher, "kind": ev.kind,
+                    "published_at": ev.published_at.isoformat() if ev.published_at else None, "read_at": ev.first_seen_at.isoformat() if ev.first_seen_at else None,
+                    "saved_text": ev.excerpt} if ev else None)
+    row["opportunity"] = ({"score": _s(opp.score), "decision": opp.decision, "components": opp.components, "source_multiplier": _s(opp.source_multiplier),
+                           "reasons": opp.reasons} if opp else None)
+    row["orders"] = [{"client_order_id": o.client_order_id, "broker_order_id": o.broker_order_id, "side": o.side, "type": o.order_type, "qty": _s(o.qty),
+                      "limit_price": _s(o.limit_price), "status": o.status, "filled_qty": _s(o.filled_qty), "avg_fill_price": _s(o.filled_avg_price),
+                      "purpose": o.purpose, "submitted_at": o.submitted_at.isoformat() if o.submitted_at else None} for o in orders]
+    return row
+
+
+RULE_LABELS = [  # (field, label, suffix) shown on the Rules page; values come from the stored policy version, never typed here
+    ("max_position_pct", "Largest single stock", "% of portfolio"), ("max_open_positions", "Most positions at once", ""),
+    ("max_total_exposure_pct", "Most money invested at once", "%"), ("cash_reserve_pct", "Cash kept back", "% minimum"),
+    ("max_holding_sessions", "Longest hold", "trading days (entry day counts as day 1)"), ("no_weekend_hold", "Never held over a weekend or holiday gap", ""),
+    ("stop_loss_pct", "Sell to stop a loss at", "% below the buy"), ("take_profit_pct", "Sell for a gain at", "% above the buy"),
+    ("daily_loss_halt_pct", "Stop new buys after a daily loss of", "%"), ("drawdown_halt_pct", "Stop new buys after a drawdown of", "%"),
+    ("min_score", "Smallest score that may be bought", ""), ("min_source_trust", "Smallest source trust that may be used", ""),
+    ("news_max_age_premarket_hours", "Oldest news before the open", "hours"), ("news_max_age_intraday_hours", "Oldest news during the session", "hours"),
+    ("max_spread_bps", "Widest bid-ask spread", "basis points"), ("min_avg_dollar_volume", "Smallest average daily trading value", "USD"),
+]
+
+
+def rules(s: Session) -> dict:
+    from .policy_store import current_policy
+    try:
+        pol, ver = current_policy(s)
+    except LookupError:
+        return {"version": None, "current": [], "history": policy_history(s)}
+    vals = pol.model_dump(mode="json")
+    return {"version": ver, "current": [{"label": lab, "value": vals.get(f), "unit": unit} for f, lab, unit in RULE_LABELS], "history": policy_history(s),
+            "hard_limits": ["No stock above 10% of the portfolio (cannot be changed by email).", "Everything sold within 3 trading days (cannot be changed by email).",
+                            "Cash is never used up (at least 1% always kept; cannot be changed by email).", "Paper trading only: the system refuses any live-money endpoint."]}
+
+
+def inbox_public(s: Session, limit: int = 60) -> list[dict]:
+    """What the open dashboard may show about email: reports we sent, and what happened to authenticated policy emails.
+    Never addresses of other people, message bodies, or anything from unknown senders."""
+    out = []
+    for e in s.scalars(select(Email).order_by(Email.created_at.desc()).limit(400)):
+        if e.direction == "out" and e.kind in ("report", "ack"):
+            out.append({"at": e.created_at.isoformat(), "direction": "sent", "kind": e.kind, "subject": e.subject, "status": e.status,
+                        "note": "accepted by the mail provider; inbox delivery is not confirmed" if e.status == "accepted" else None})
+        elif e.direction == "in" and e.kind == "policy":
+            out.append({"at": e.created_at.isoformat(), "direction": "received", "kind": "policy", "subject": e.subject, "status": e.status,
+                        "note": (e.outcome or {}).get("reason") if isinstance(e.outcome, dict) else None, "auth": e.auth_result})
+        if len(out) >= limit:
+            break
+    return out

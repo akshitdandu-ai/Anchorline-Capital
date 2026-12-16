@@ -77,12 +77,15 @@ def test_roles_are_enforced(client):
     client.post("/api/logout", headers=H); client.cookies.clear()
     login(client, "anand")
     assert client.get("/api/owner").status_code == 200
-    for p in ("/api/trades", "/api/costs", "/api/system", "/api/decisions", "/api/family"):
+    for p in ("/api/costs", "/api/system", "/api/overview", "/api/family"):
         assert client.get(p).status_code == 403, p
+    for p in ("/api/trades", "/api/decisions", "/api/sources", "/api/landing", "/api/rules", "/api/inbox"):      # pooled evidence: every signed-in view
+        assert client.get(p).status_code == 200, p
     client.cookies.clear()
     login(client, "family1")
-    for p in ("/api/trades", "/api/costs", "/api/system", "/api/overview", "/api/sources"):
+    for p in ("/api/costs", "/api/system", "/api/overview"):
         assert client.get(p).status_code == 403, p
+    assert client.get("/api/trades").status_code == 200 and client.get("/api/landing").status_code == 200
 
 
 def test_family_sees_only_own_share_and_cannot_choose_another(client):
@@ -233,3 +236,29 @@ def test_each_person_has_an_address_and_family_split_is_illustrative_and_sums_to
         from app.queries import family_share
         got = {f["slug"]: family_share(s, f["id"])["share_pct"] for f in fams}
     assert sum(got.values()) == 100 and got["family-01"] == 14 and got["family-14"] == 2
+
+
+def test_landing_trade_detail_rules_and_inbox(client):
+    seed_trade_and_snapshot(client.rt)
+    for p in ("/api/landing", "/api/trades", "/api/rules", "/api/inbox", "/api/trades/x"):
+        assert client.get(p).status_code == 401, p                                        # signed-out: nothing
+    login(client, "anand")
+    L = client.get("/api/landing").json()
+    assert L["portfolio"]["available"] and L["round_trips"]["completed"] == 1 and L["open_positions"] == 0
+    assert L["pilot"]["days_total"] == 6 and "costs" not in str(L).lower()               # no cost data on the open landing page
+    tid = client.get("/api/trades").json()["trades"][0]["id"]
+    d = client.get(f"/api/trades/{tid}").json()
+    assert d["ticker"] == "AAPL" and "orders" in d and d["entry_rationale"].startswith("BUY AAPL")
+    assert client.get("/api/trades/does-not-exist").status_code == 404
+    with db.session_scope() as s:
+        from app.policy_store import ensure_baseline
+        ensure_baseline(s, T0)
+    R = client.get("/api/rules").json()
+    assert R["version"] == 1 and any(r["label"] == "Largest single stock" and str(r["value"]) == "10" for r in R["current"])
+    with db.session_scope() as s:                                                          # the inbox never exposes bodies or stranger mail
+        s.add(models.Email(direction="in", message_id="m1", content_hash="h", from_addr="stranger@example.com", to_addr="me@x", subject="hello", body_excerpt="SECRET BODY",
+                           kind="other", status="ignored", auth_result="n/a"))
+        s.add(models.Email(direction="out", message_id="m2", content_hash="h2", from_addr="me@x", to_addr="squad_1@pg27.mesaschool.co", subject="Pre-open report", body_excerpt="BODY",
+                           kind="report", status="accepted", idempotency_key="k1"))
+    I = client.get("/api/inbox").json()["messages"]
+    assert [m["subject"] for m in I] == ["Pre-open report"] and "SECRET" not in str(I) and "stranger" not in str(I) and "squad_1" not in str(I)

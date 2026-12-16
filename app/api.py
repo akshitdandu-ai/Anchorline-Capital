@@ -135,6 +135,51 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
         with db.session_scope() as s:
             return {"families": [{"id": f.id, "name": f.name, "slug": bootstrap.family_slug(f.id)} for f in s.scalars(select(models.Family).order_by(models.Family.name))]}
 
+    # ------------------------------------------------------------ pages every view may read (pooled, no per-family money, no costs)
+    @app.get("/api/landing")
+    def landing(u: User = Depends(auth.current_user)):
+        from .policy_store import current_policy
+        with db.session_scope() as s:
+            try:
+                pol, ver = current_policy(s)
+                start, end = pol.pilot_start, pol.pilot_end
+            except LookupError:
+                ver, start, end = None, st.pilot_start, st.pilot_end
+            return queries.landing(s, clock.utcnow(), start, end, ver, service.control_state(s))
+
+    @app.get("/api/trades")
+    def trades(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return {"trades": queries.trades(s, 300, full=True), "round_trips": queries.round_trips(s)}
+
+    @app.get("/api/trades/{trade_id}")
+    def trade_one(trade_id: str, u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            d = queries.trade_detail(s, trade_id)
+            if d is None:
+                raise HTTPException(404, "no such trade")
+            return d
+
+    @app.get("/api/decisions")
+    def decisions(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return {"decisions": queries.decisions(s, 300), "rejected_news": queries.rejected_news_summary(s, datetime(2026, 1, 1, tzinfo=clock.UTC))}
+
+    @app.get("/api/sources")
+    def sources(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return {"sources": queries.sources(s), "history": queries.learning_history(s, 100)}
+
+    @app.get("/api/rules")
+    def rules(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return queries.rules(s)
+
+    @app.get("/api/inbox")
+    def inbox(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return {"messages": queries.inbox_public(s)}
+
     # ------------------------------------------------------------ Investment Head (Karthik) + admin: full evidence
     def ro(fn):
         def inner(*a, **k):
@@ -160,21 +205,6 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
             rows = s.scalars(select(Snapshot).order_by(Snapshot.taken_at)).all()
             return {"points": [{"t": r.taken_at.isoformat(), "equity": str(r.equity), "cash": str(r.cash)} for r in rows[-1500:]],
                     "source": rows[-1].source if rows else None, "initial_capital": "100000"}
-
-    @app.get("/api/trades")
-    def trades(u: User = full):
-        with db.session_scope() as s:
-            return {"trades": queries.trades(s, 300, full=True), "round_trips": queries.round_trips(s)}
-
-    @app.get("/api/decisions")
-    def decisions(u: User = full):
-        with db.session_scope() as s:
-            return {"decisions": queries.decisions(s, 300), "rejected_news": queries.rejected_news_summary(s, datetime(2026, 1, 1, tzinfo=clock.UTC))}
-
-    @app.get("/api/sources")
-    def sources(u: User = full):
-        with db.session_scope() as s:
-            return {"sources": queries.sources(s), "history": queries.learning_history(s, 100)}
 
     @app.get("/api/costs")
     def costs(u: User = Depends(auth.require(HEAD, ADMIN))):
@@ -259,10 +289,7 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
             return FileResponse(WEB / "index.html")
 
         # One address per person (open-access mode picks the matching view; with sign-in these just open the app and the account's own role decides).
-        @app.get("/karthik")
-        @app.get("/owner")
-        @app.get("/family")
-        @app.get("/family/{slug}")
-        def person_page(slug: str = ""):
-            return FileResponse(WEB / "index.html")
+        for _p in ("/karthik", "/owner", "/family", "/family/{slug}", "/trades", "/trades/{slug}", "/ideas", "/rules", "/inbox", "/sources",
+                   "/status", "/verify", "/costs", "/system"):
+            app.add_api_route(_p, lambda slug="": FileResponse(WEB / "index.html"), methods=["GET"], include_in_schema=False)
     return app
