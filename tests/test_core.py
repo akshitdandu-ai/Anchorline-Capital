@@ -283,3 +283,14 @@ def test_trust_weighted_sizing_base_x_conviction_x_trust():
     assert weak.notional < neutral.notional                                    # so does conviction
     assert high.notional <= D(8000)                                            # the 8% entry target (and 10% hard cap) still bind
     assert Policy().cash_reserve_pct == D(15) and Policy().max_open_positions == 14 and Policy().min_source_trust == D("0.35")
+
+
+def test_alpaca_timestamps_keep_their_offset():
+    """Regression: the New York offset (-05:00) was dropped, so the broker clock looked 5 hours off and blocked every entry."""
+    from datetime import datetime, timezone
+    from app.broker.alpaca import _ts
+    want = datetime(2026, 12, 16, 14, 35, 21, 123456, tzinfo=timezone.utc)
+    for raw in ("2026-12-16T09:35:21.123456789-05:00", "2026-12-16T09:35:21.123456-05:00", "2026-12-16T14:35:21.123456789Z", "2026-12-16T14:35:21.123456+00:00", "2026-12-16T09:35:21.123456-0500"):
+        assert _ts(raw).astimezone(timezone.utc) == want, raw
+    assert _ts("2026-12-16T09:35:21-05:00").astimezone(timezone.utc) == datetime(2026, 12, 16, 14, 35, 21, tzinfo=timezone.utc)
+    assert _ts("2026-12-16T14:35:21Z").utcoffset().total_seconds() == 0 and _ts(None) is None

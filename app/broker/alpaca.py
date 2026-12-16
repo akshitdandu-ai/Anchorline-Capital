@@ -4,6 +4,8 @@ paper keys. Live verification is tracked in docs/TESTING_PLAN.md.
 """
 from __future__ import annotations
 
+import re
+
 import random
 import time
 from datetime import datetime, timezone
@@ -31,16 +33,18 @@ def _d(v) -> Decimal:
 
 
 def _ts(v) -> datetime | None:
+    """Parse Alpaca timestamps: RFC3339 with up to nanosecond fractions and a Z or +/-hh:mm offset (the clock endpoint returns New York time, e.g. -05:00)."""
     if not v:
         return None
-    s = str(v).replace("Z", "+00:00")
-    # trim nanoseconds -> microseconds
-    if "." in s:
-        head, rest = s.split(".", 1)
-        frac = "".join(ch for ch in rest if ch.isdigit())[:6]
-        tz = rest[len("".join(ch for ch in rest if ch.isdigit())):]
-        s = f"{head}.{frac}{tz}"
-    dt = datetime.fromisoformat(s)
+    s = str(v).strip()
+    m = re.match(r"^(?P<base>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:\.(?P<frac>\d+))?(?P<tz>Z|[+-]\d\d:?\d\d)?$", s)
+    if m is None:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    else:
+        tz = m.group("tz") or "+00:00"
+        tz = "+00:00" if tz == "Z" else (tz if ":" in tz else tz[:3] + ":" + tz[3:])
+        frac = (m.group("frac") or "")[:6]
+        dt = datetime.fromisoformat(m.group("base") + ("." + frac.ljust(6, "0") if frac else "") + tz)
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
