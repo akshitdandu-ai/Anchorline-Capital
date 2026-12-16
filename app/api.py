@@ -12,7 +12,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import select, text
 
-from . import auth, bootstrap, clock, db, models, queries, scheduler
+import os
+
+from . import auth, bootstrap, clock, db, models, queries, scheduler, service
 from .config import ConfigError, Settings
 from .mail.outbound import send_once
 from .models import Snapshot, User
@@ -189,6 +191,17 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
                              for j in s.scalars(select(models.Job).where(models.Job.name.notin_(("cycle", "mail"))).order_by(models.Job.due_at))],
                     "config": {"trading_mode": st.trading_mode, "broker_host": "paper-api.alpaca.markets", "market_data_feed": st.market_data_feed,
                                "llm_model": st.resolved_model(), "control_sender": st.control_sender, "report_recipient": st.report_recipient}}
+
+    # ------------------------------------------------------------ /status and /verify: operational facts, no per-family money, any signed-in view
+    @app.get("/api/status")
+    def status(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return queries.status_report(s, clock.utcnow(), service.control_state(s))
+
+    @app.get("/api/verify")
+    def verify(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return queries.verify_report(s, os.environ.get("VERCEL_GIT_COMMIT_SHA"))
 
     # ------------------------------------------------------------ Family representative: own share only
     @app.get("/api/family")

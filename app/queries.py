@@ -196,3 +196,49 @@ def plain_summary(s: Session, now: datetime) -> dict:
     inc = s.scalars(select(RiskIncident).where(RiskIncident.resolved_at.is_(None))).all()
     sentences.append("Safety checks: " + ("no open problems." if not inc else f"{len(inc)} open problem(s) need attention: " + "; ".join(i.kind for i in inc)))
     return {"sentences": sentences, "as_of": p.get("as_of"), "stale": p.get("age_seconds") is None or (p.get("age_seconds") or 0) > 3600}
+
+
+# ------------------------------------------------------------------ /status and /verify
+def status_report(s: Session, now: datetime, control: dict | None = None) -> dict:
+    """Operational facts only, straight from the database: when each job last/next ran, failures, data age, source health, pause state,
+    and orders whose broker state we have not confirmed recently. Nothing is inferred or invented."""
+    from .models import Job, Order
+
+    def iso(x):
+        return x.isoformat() if x else None
+
+    jobs = []
+    for name in sorted({j for (j,) in s.execute(select(Job.name).distinct())}):
+        last = s.scalars(select(Job).where(Job.name == name, Job.status.in_(("done", "failed"))).order_by(Job.finished_at.desc())).first()
+        nxt = s.scalars(select(Job).where(Job.name == name, Job.status.in_(("pending", "running"))).order_by(Job.due_at)).first()
+        fails = s.scalar(select(func.count()).select_from(Job).where(Job.name == name, Job.status == "failed")) or 0
+        jobs.append({"name": name, "last_run": iso(last.finished_at) if last else None, "last_status": last.status if last else None,
+                     "last_error": last.last_error if last else None, "next_due": iso(nxt.due_at) if nxt else None, "failed_total": fails})
+    hb = {h.component: {"at": iso(h.at), "age_seconds": int((now - h.at).total_seconds())} for h in s.scalars(select(Heartbeat))}
+    snap = latest_snapshot(s)
+    srcs = [{"id": x["id"], "name": x["name"], "status": x["status"], "last_success_at": x["last_success_at"], "last_error": x["last_error"]} for x in sources(s)]
+    unconfirmed = [{"client_order_id": o.client_order_id, "ticker": o.ticker, "side": o.side, "status": o.status,
+                    "last_synced_at": iso(o.last_synced_at)} for o in s.scalars(select(Order).where(Order.status.in_(("pending_submit", "unknown"))))
+                   if (now - (o.last_synced_at or o.created_at)).total_seconds() > 600]
+    incidents = s.scalars(select(RiskIncident).where(RiskIncident.resolved_at.is_(None))).all()
+    c = control or {}
+    return {"now": now.isoformat(), "jobs": jobs, "heartbeats": hb, "account_data_age_seconds": int((now - snap.taken_at).total_seconds()) if snap else None,
+            "sources": srcs, "open_incidents": [{"kind": i.kind, "severity": i.severity, "since": iso(i.started_at)} for i in incidents],
+            "orders_not_confirmed_by_broker": unconfirmed,
+            "control": {"paused": bool(c.get("paused")), "close_all": bool(c.get("close_all")), "since": c.get("since"), "command": c.get("command")}}
+
+
+def verify_report(s: Session, commit: str | None, limit: int = 40) -> dict:
+    """What a reviewer needs to compare this site with Alpaca by hand. `client_order_id` is the key to look up in the Alpaca paper dashboard."""
+    from .models import Order
+    rows = s.scalars(select(Order).order_by(Order.created_at.desc()).limit(limit)).all()
+    return {"running_commit": commit or "unknown (not deployed through Vercel)",
+            "orders": [{"client_order_id": o.client_order_id, "broker_order_id": o.broker_order_id, "ticker": o.ticker, "side": o.side, "qty": _s(o.qty),
+                        "filled_qty": _s(o.filled_qty), "avg_fill_price": _s(o.filled_avg_price), "status": o.status, "submitted_at": o.submitted_at.isoformat() if o.submitted_at else None}
+                       for o in rows],
+            "steps": ["Open the Alpaca paper trading dashboard (the account whose keys were submitted to the faculty) and go to Orders.",
+                      "Pick any order below and search for its broker order id; the client order id is shown on the Alpaca order detail page.",
+                      "Compare ticker, side, quantity, average fill price and status. They should match. Differences mean this site is stale or wrong: report them.",
+                      "Compare the Positions page in Alpaca with the open positions on the Trades page here (ticker and quantity).",
+                      "Compare Alpaca's account equity and cash with the Overview figures; they can differ by up to one refresh interval.",
+                      "Every trade's news link and written reason is on the Trades page; open the link yourself to confirm the event is real and public."]}

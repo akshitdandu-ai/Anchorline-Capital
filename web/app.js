@@ -28,8 +28,8 @@ async function api(path, opts = {}) {
   return r.json();
 }
 const state = { user: null, view: null };
-const NAV = { investment_head: [["overview", "Overview"], ["trades", "Trades & evidence"], ["decisions", "Decisions & no-trades"], ["sources", "Sources & learning"], ["costs", "Daily costs"], ["system", "System"]],
-  admin: [["overview", "Overview"], ["system", "System"], ["costs", "Daily costs"]], family_rep: [["family", "My family"]], owner: [["owner", "Summary"]] };
+const NAV = { investment_head: [["overview", "Overview"], ["trades", "Trades & evidence"], ["decisions", "Decisions & no-trades"], ["sources", "Sources & learning"], ["costs", "Daily costs"], ["system", "System"], ["status", "Status"], ["verify", "Verify"]],
+  admin: [["overview", "Overview"], ["system", "System"], ["costs", "Daily costs"], ["status", "Status"], ["verify", "Verify"]], family_rep: [["family", "My family"], ["status", "Status"], ["verify", "Verify"]], owner: [["owner", "Summary"], ["status", "Status"], ["verify", "Verify"]] };
 
 function banner(kind, text) { return h("p", { class: "banner " + kind }, text); }
 function setBanners(list) { const b = $("#banners"); b.replaceChildren(...list); }
@@ -144,7 +144,30 @@ async function viewOwner() {
   return root;
 }
 
-const VIEWS = { overview: viewOverview, trades: viewTrades, decisions: viewDecisions, sources: viewSources, costs: viewCosts, system: viewSystem, family: viewFamily, owner: viewOwner };
+async function viewStatus() {
+  const d = await api("/api/status"), root = h("div", {}, h("h1", {}, "Status"));
+  const c = d.control;
+  root.append(h("div", { class: "card" }, c.close_all ? h("span", { class: "badge bad" }, "PAUSED AND CLOSING: all positions are being sold, no new entries") : c.paused ? h("span", { class: "badge warn" }, "PAUSED: no new entries (exits still run)") : h("span", { class: "badge good" }, "Running normally"),
+    c.since ? h("p", { class: "muted" }, `Last control command: ${c.command || "?"} at ${c.since}. Only an authenticated email from the control address can change this.`) : null,
+    h("p", { class: "muted" }, "Account data age: ", d.account_data_age_seconds == null ? "no reading yet (readings are taken while the market is open)" : Math.round(d.account_data_age_seconds / 60) + " min", " · checked ", d.now)));
+  if (d.open_incidents.length) root.append(banner("bad", d.open_incidents.length + " open incident(s): " + d.open_incidents.map(i => i.kind).join(", ")));
+  if (d.orders_not_confirmed_by_broker.length) root.append(banner("bad", d.orders_not_confirmed_by_broker.length + " order(s) not confirmed by the broker for over 10 minutes: " + d.orders_not_confirmed_by_broker.map(o => o.ticker + " " + o.side).join(", ")));
+  root.append(h("h2", {}, "Scheduled jobs"), table([{ t: "Job", f: r => r.name }, { t: "Last run (UTC)", f: r => r.last_run ? r.last_run.slice(0, 19).replace("T", " ") : "never" }, { t: "Result", f: r => r.last_status ? h("span", { class: "badge " + (r.last_status === "done" ? "good" : "bad") }, r.last_status) : "—" },
+    { t: "Next due (UTC)", f: r => r.next_due ? r.next_due.slice(0, 19).replace("T", " ") : "none queued" }, { t: "Failures (total)", num: 1, f: r => r.failed_total }, { t: "Last error", f: r => r.last_error || "—" }], d.jobs, "No jobs have been scheduled yet."));
+  root.append(h("h2", {}, "News sources"), table([{ t: "Source", f: r => r.name }, { t: "Status", f: r => h("span", { class: "badge " + (r.status === "ok" ? "good" : r.status === "unknown" ? "" : "bad") }, r.status) }, { t: "Last success", f: r => r.last_success_at || "never" }, { t: "Last error", f: r => r.last_error || "—" }], d.sources));
+  return root;
+}
+
+async function viewVerify() {
+  const d = await api("/api/verify"), root = h("div", {}, h("h1", {}, "Verify this site against Alpaca"));
+  root.append(h("div", { class: "card" }, h("strong", {}, "Running version: "), h("code", {}, d.running_commit)));
+  root.append(h("ol", {}, d.steps.map(x => h("li", {}, x))));
+  root.append(h("h2", {}, "Recent orders (newest first)"), table([{ t: "Ticker", f: r => r.ticker }, { t: "Side", f: r => r.side }, { t: "Qty", num: 1, f: r => r.qty }, { t: "Filled", num: 1, f: r => r.filled_qty }, { t: "Avg fill", num: 1, f: r => r.avg_fill_price || "—" },
+    { t: "Status", f: r => r.status }, { t: "Submitted (UTC)", f: r => r.submitted_at ? r.submitted_at.slice(0, 19).replace("T", " ") : "—" }, { t: "Alpaca order id", f: r => h("code", {}, r.broker_order_id || "not yet assigned") }, { t: "Client order id", f: r => h("code", {}, r.client_order_id) }], d.orders, "No orders placed yet."));
+  return root;
+}
+
+const VIEWS = { overview: viewOverview, trades: viewTrades, decisions: viewDecisions, sources: viewSources, costs: viewCosts, system: viewSystem, family: viewFamily, owner: viewOwner, status: viewStatus, verify: viewVerify };
 
 function loginForm() {
   const err = h("p", { class: "neg", role: "alert" });

@@ -15,6 +15,10 @@ Status: **T** = implemented and simulation-tested, **L** = needs live verificati
 | Daily pre-open email (actual vs plan, outcomes, no-trade reasons) | `reports.py`, `scheduler.py` | `test_e2e` | T (L: real SMTP) |
 | Missed sessions disclosed, never backfilled | `reports.gather`, `scheduler.plan_fixed` | `test_e2e` | T |
 | Policy changes from squad_1, authenticated, prospective | `mail/auth.py`, `mail/inbound.py`, `policy_store.py` | `test_mail` | T (L: real Gmail headers; no squad_1 mail exists in the connected mailbox yet) |
+| Weakening policy emails need a one-time confirmation code; PAUSE / RESUME / PAUSE AND CLOSE commands (reference-build extension, owner-requested) | `mail/inbound.py`, `service.control_state`, `execution.manage_exits` | `test_mail`, `test_execution` | T (L: real mail flow) |
+| Source trust weights sizing and gates entries (learned, bounded) | `risk.size_buy`, `learning.source_trust`, `service.evaluate_and_enter` | `test_core` | T (L: no real trade history yet) |
+| Extra news sources: Form 4, PR Newswire, FDA, Finnhub | `news/extra.py`, `news/fetchers.py` | `test_news_extra` | T on fixtures only (L: real payloads unseen) |
+| `/status` and `/verify` pages for reviewers | `queries.status_report/verify_report`, `api.py`, `web/app.js` | `test_api` | T |
 | Other emails are not commands; injection/forgery safe | `mail/inbound.py` | `test_mail` | T |
 | Dashboards: Karthik / family (own share) / Anand (**DEVIATION: owner chose open access, no passwords; see docs/DEPLOYMENT.md**) | `api.py`, `web/` | `test_api`, browser check | T |
 | Server-side family filtering | `queries.family_view`, `api.family` | `test_api` | T |

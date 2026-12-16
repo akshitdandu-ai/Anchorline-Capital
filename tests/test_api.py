@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, models
+from app import clock, db, models
 from app.api import create_app
 from app.config import Settings
 from app.broker.fake import FakeBroker
@@ -185,3 +185,31 @@ def test_open_access_guest_views_are_read_only_and_never_admin(open_client):
     assert c.get("/api/family", headers={"x-anchorline-view": "family:does-not-exist"}).status_code == 403   # falls back to owner role
     # guests cannot use the secret-guarded endpoints
     assert c.post("/internal/tick").status_code == 401 and c.post("/internal/test-mail").status_code == 401
+
+
+def test_status_and_verify_pages(client):
+    seed_trade_and_snapshot(client.rt)
+    with db.session_scope() as s:
+        t = s.scalars(__import__("sqlalchemy").select(models.Trade)).first()
+        s.add(models.Order(trade_id=t.id, client_order_id="anc-abc-buy-1", broker_order_id="b-123", side="buy", ticker="AAPL", qty=Decimal("50"),
+                           status="filled", filled_qty=Decimal("50"), filled_avg_price=Decimal("100")))
+        s.add(models.Order(trade_id=t.id, client_order_id="anc-abc-sell-1", side="sell", ticker="AAPL", qty=Decimal("50"), status="unknown",
+                           created_at=clock.utcnow() - timedelta(hours=2)))
+        service._kv_set(s, "control_state", {"paused": True, "close_all": False, "since": "2026-12-16T10:00:00+00:00", "command": "PAUSE"})
+    # every role may read these (operational facts only); unauthenticated may not
+    assert client.get("/api/status").status_code == 401 and client.get("/api/verify").status_code == 401
+    for u in ("anand", "family1", "karthik"):
+        client.cookies.clear()
+        login(client, u)
+        st = client.get("/api/status").json()
+        assert st["control"]["paused"] is True and st["control"]["command"] == "PAUSE"
+        assert [o["client_order_id"] for o in st["orders_not_confirmed_by_broker"]] == ["anc-abc-sell-1"]
+        v = client.get("/api/verify").json()
+        assert {o["client_order_id"] for o in v["orders"]} == {"anc-abc-buy-1", "anc-abc-sell-1"} and len(v["steps"]) >= 5
+        assert v["running_commit"].startswith("unknown")
+
+
+def test_verify_reports_running_commit(client, monkeypatch):
+    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "abc1234def")
+    login(client, "karthik")
+    assert client.get("/api/verify").json()["running_commit"] == "abc1234def"
