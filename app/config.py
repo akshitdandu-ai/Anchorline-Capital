@@ -38,6 +38,7 @@ class Settings:
     alpaca_data_url: str = f"https://{DATA_HOST}"
     alpaca_key_id: str = ""
     alpaca_secret_key: str = ""
+    market_data_feed: str = "iex"      # iex (free) | sip
     broker: str = "alpaca"  # alpaca | fake (fake only in dev/test)
     anthropic_api_key: str = ""
     llm_model: str = "claude-opus-5-5"
@@ -74,6 +75,7 @@ class Settings:
             alpaca_data_url=_env("ALPACA_DATA_URL", f"https://{DATA_HOST}").rstrip("/"),
             alpaca_key_id=_env("ALPACA_KEY_ID"),
             alpaca_secret_key=_env("ALPACA_SECRET_KEY"),
+            market_data_feed=_env("MARKET_DATA_FEED", "iex").lower(),
             broker=_env("BROKER", "alpaca"),
             anthropic_api_key=_env("ANTHROPIC_API_KEY"),
             llm_model=_env("LLM_MODEL", "claude-opus-5-5"),

@@ -41,13 +41,15 @@ class Policy(BaseModel):
     market_exit_minutes_before_close: int = 15
     entry_cutoff_minutes_before_close: int = 45
     entry_delay_minutes_after_open: int = 5
+    entry_order_ttl_minutes: int = 10               # cancel unfilled entry orders after this long
+    exit_order_ttl_minutes: int = 3                 # re-price unfilled exit orders after this long
     # signal quality
     min_score: Decimal = Decimal("0.70")
     min_source_multiplier: Decimal = Decimal("0")   # "minimum source reliability" threshold
     event_max_age_hours: int = 24
     max_gap_pct: Decimal = Decimal("6")
     max_spread_bps: Decimal = Decimal("40")
-    min_avg_dollar_volume: Decimal = Decimal("20000000")
+    min_avg_dollar_volume: Decimal = Decimal("1000000")   # measured on the configured data feed; IEX covers only a few % of consolidated volume (raise to ~20M on SIP)
     stale_quote_seconds: int = 30
     # scope
     blocked_tickers: list[str] = Field(default_factory=list)

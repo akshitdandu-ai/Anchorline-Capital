@@ -5,7 +5,9 @@ from contextlib import contextmanager
 from decimal import Decimal
 from typing import Iterator
 
-from sqlalchemy import create_engine, event, String, Numeric
+from datetime import datetime, timezone
+
+from sqlalchemy import create_engine, event, String, Numeric, DateTime
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.types import TypeDecorator
@@ -29,6 +31,25 @@ class Money(TypeDecorator):
 
     def process_result_value(self, value, dialect):
         return None if value is None else Decimal(str(value))
+
+
+class UTCDateTime(TypeDecorator):
+    """Always timezone-aware UTC in Python; rejects naive datetimes (SQLite would otherwise return naive)."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetime refused; use timezone-aware UTC")
+        v = value.astimezone(timezone.utc)
+        return v.replace(tzinfo=None) if dialect.name == "sqlite" else v
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 _engine: Engine | None = None

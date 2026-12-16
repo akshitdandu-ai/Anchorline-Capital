@@ -9,7 +9,7 @@ from sqlalchemy import (JSON, Boolean, DateTime, ForeignKey, Index, Integer, Str
                         UniqueConstraint, event)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from .db import Money
+from .db import Money, UTCDateTime
 
 
 def _now() -> datetime:
@@ -20,12 +20,8 @@ def _id() -> str:
     return uuid.uuid4().hex
 
 
-class UTCDateTime(DateTime):
-    pass
-
-
 class Base(DeclarativeBase):
-    type_annotation_map = {datetime: DateTime(timezone=True)}
+    type_annotation_map = {datetime: UTCDateTime()}
 
 
 # ------------------------------------------------------------------ identity & access
