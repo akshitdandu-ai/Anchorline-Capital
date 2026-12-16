@@ -1,0 +1,19 @@
+# Best-effort external pinger for serverless hosting. GitHub scheduled workflows have a 5-minute minimum and can be delayed;
+# for a dependable per-minute cadence use the always-on worker (Dockerfile) or an external cron service instead.
+# Requires repository secrets TICK_URL (e.g. https://<deployment>/internal/tick) and TICK_SECRET. Nothing is sent if unset.
+name: tick
+on:
+  schedule:
+    - cron: "*/5 12-21 * * 1-5"    # UTC; covers 07:00-16:55 ET (EST) on weekdays; the 09:00 ET pre-open report and the 16:05 ET end-of-day job are inside it
+  workflow_dispatch: {}
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: ping
+        env:
+          TICK_URL: ${{ secrets.TICK_URL }}
+          TICK_SECRET: ${{ secrets.TICK_SECRET }}
+        run: |
+          if [ -z "$TICK_URL" ] || [ -z "$TICK_SECRET" ]; then echo "tick secrets not configured; skipping"; exit 0; fi
+          curl -fsS --max-time 70 -X POST -H "x-tick-secret: $TICK_SECRET" "$TICK_URL" | head -c 600
