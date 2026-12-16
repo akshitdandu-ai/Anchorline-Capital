@@ -19,7 +19,8 @@ def make_getter(timeout: float = 15.0) -> Getter:
     client = httpx.Client(timeout=timeout)
 
     def get(source_id: str, url: str, headers: dict | None = None) -> tuple[int, str]:
-        r = safe_get(client, url, ALLOWED_HOSTS[source_id], headers=headers)
+        allowed = None if source_id == "link_check" else ALLOWED_HOSTS[source_id]    # link_check: any PUBLIC https host (SSRF-guarded)
+        r = safe_get(client, url, allowed, headers=headers)
         return r.status_code, r.text
     return get
 

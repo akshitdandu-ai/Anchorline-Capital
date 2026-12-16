@@ -95,12 +95,18 @@ def entry_session_number(entry_session: date, on: date) -> int:
     return len(sessions_in_range(entry_session, on))
 
 
-def exit_deadline_session(entry_session: date, max_sessions: int, pilot_end: date) -> date:
+def exit_deadline_session(entry_session: date, max_sessions: int, pilot_end: date, no_weekend_hold: bool = False) -> date:
     """Entry session = day 1. Deadline = close of session `max_sessions` (inclusive), capped at the
     last session on/before pilot_end. Derived purely from calendar + persisted entry session, so a
     restart or missed job can never reset the counter."""
     sessions = sessions_in_range(entry_session, entry_session + timedelta(days=20))
     deadline = sessions[max_sessions - 1]
+    if no_weekend_hold:
+        # never carry a position across a gap of more than one calendar day (weekend/holiday): sell in the session before it
+        for i in range(0, max_sessions - 1):
+            if (sessions[i + 1] - sessions[i]).days > 1:
+                deadline = sessions[i]
+                break
     last_allowed = session_on_or_before(pilot_end)
     return min(deadline, last_allowed)
 

@@ -111,7 +111,7 @@ def test_ambiguous_relative_wording_asks_for_clarification(env):
 def test_pilot_date_beyond_brief_window_needs_clarification(env):
     s, _ = env
     row = run(env, mk("pilot_end: 2026-12-31", mid="<d@x>"))
-    assert row.status == "quarantined" and current_policy(s)[0].pilot_end == date(2026, 12, 18)
+    assert row.status == "quarantined" and current_policy(s)[0].pilot_end == date(2026, 12, 23)
 
 
 def test_duplicate_message_id_and_replayed_content_are_noops(env):

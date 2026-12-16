@@ -1,7 +1,7 @@
 # Anchorline Capital — news-driven paper-trading pilot
 
 Autonomous US-equity **paper-trading** system for the Anchorline Capital pilot (Alpaca paper account only,
-USD 100,000 pretend capital, sessions 14–18 Dec 2026). Not investment advice.
+USD 100,000 pretend capital, sessions 16–23 Dec 2026, six US trading days). Not investment advice.
 
 ## Status (honest)
 

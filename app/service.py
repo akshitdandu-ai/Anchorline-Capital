@@ -26,7 +26,8 @@ from .news.ingest import ingest_items
 from .news.sources import REGISTRY
 from .news.tickers import TickerResolver
 from .policy import Policy
-from .policy_store import current_policy, ensure_baseline
+from .news import linkcheck
+from .policy_store import current_policy, ensure_baseline, sync_operator_defaults
 from .ranking import score_candidate
 from .rationale import build_entry_rationale
 from .analyst import EventAnalysisModel
@@ -157,6 +158,22 @@ def fetch_news(rt: Runtime, s: Session, policy: Policy, now: datetime) -> dict:
     return stats
 
 
+def _story_supports_ticker(rt: Runtime, s: Session, ev: NewsEvent, now: datetime) -> tuple[bool, str]:
+    """Company-name match + link check. Fails closed: no registered name or an unreachable link means the story is not used."""
+    resolver = _load_resolver(rt, s, now)
+    name = resolver.names.get((ev.ticker or "").upper()) if resolver is not None else None
+    ok, why = linkcheck.company_named(ev.ticker or "", name, f"{ev.headline or ''} {ev.excerpt or ''}")
+    if not ok:
+        return False, why
+    if rt.getter is None or not ev.canonical_url:
+        return False, "no way to verify that the link opens"
+    try:
+        code, page = rt.getter("link_check", ev.canonical_url, {"User-Agent": "Mozilla/5.0 (compatible; AnchorlinePilot/1.0)", "Accept-Language": "en"})
+    except Exception as ex:
+        return False, f"link could not be fetched ({type(ex).__name__})"
+    return linkcheck.link_ok(code, page, ev.headline or "")
+
+
 def evaluate_and_enter(rt: Runtime, s: Session, policy: Policy, version: int, now: datetime) -> dict:
     out = {"analysed": 0, "candidates": 0, "entered": 0, "rejected": 0}
     if rt.llm is None:
@@ -169,10 +186,19 @@ def evaluate_and_enter(rt: Runtime, s: Session, policy: Policy, version: int, no
     for ev in events:
         if out["analysed"] >= MAX_ANALYSES_PER_CYCLE or (rt.deadline is not None and time.monotonic() > rt.deadline):
             break
-        if ev.published_at is not None and (now - ev.published_at) > timedelta(hours=policy.event_max_age_hours):
-            ev.status, ev.reject_reason = "rejected", f"stale (> {policy.event_max_age_hours}h) before analysis"
+        max_age = policy.news_max_age_intraday_hours if clock.market_is_open(now) else policy.news_max_age_premarket_hours
+        if ev.published_at is not None and (now - ev.published_at) > timedelta(hours=max_age):
+            ev.status, ev.reject_reason = "rejected", f"story older than {max_age}h (reference-build freshness rule)"
             s.commit()
             continue
+        if ev.kind == "original":                    # third-party story: it must really support this ticker (official filings are CIK-mapped)
+            ok, why = _story_supports_ticker(rt, s, ev, now)
+            if not ok:
+                ev.status, ev.reject_reason = "rejected", why
+                audit(s, "story_rejected", {"event_id": ev.id, "ticker": ev.ticker, "reason": why})
+                s.commit()
+                out["rejected"] += 1
+                continue
         res = analyze_event(s, ev, rt.llm, now, rt.settings.llm_price_in, rt.settings.llm_price_out)
         if res.transient:
             out["llm_transient"] = res.reason
@@ -218,6 +244,7 @@ def run_cycle(rt: Runtime, s: Session, now: datetime) -> dict:
     """Single idempotent decision cycle. Safe to call from a worker loop or a serverless tick."""
     res: dict[str, Any] = {"at": now.isoformat()}
     ensure_baseline(s, now, rt.settings.pilot_start, rt.settings.pilot_end)
+    sync_operator_defaults(s, now)
     seed_sources(s)
     s.commit()
     try:

@@ -7,7 +7,7 @@
 Vercel Hobby cron is daily-only, so none is configured. Pick one: (a) always-on worker `python -m app.worker` (Dockerfile; most reliable), (b) external pinger calling `POST /internal/tick` with header `x-tick-secret` every minute (e.g. cron-job.org), (c) the bundled GitHub Actions `tick.yml` (needs repo secrets `TICK_URL`, `TICK_SECRET`; 5-minute minimum, may be delayed). Check `GET /readyz` and the dashboard System tab (heartbeats).
 
 ## Pre-open report
-Scheduled for 09:00 ET (14:00 UTC in December). If the engine first runs later, the report is still sent once and labelled **LATE**. Sessions 14 and 15 Dec had no system activity and are disclosed in the report; they are never backfilled.
+Scheduled for 08:45 ET (13:45 UTC in December, 19:15 IST), before the open, on every pilot session. If the engine first runs more than 10 minutes late, the report is still sent once and labelled **LATE**. Sessions before the engine existed are never backfilled.
 
 ## Runbook
 - *Dashboard stale banner*: scheduler not ticking → check pinger/worker, `/readyz`.
@@ -23,3 +23,12 @@ Scheduled for 09:00 ET (14:00 UTC in December). If the engine first runs later, 
 
 ## Dashboard access mode (owner decision, 16 Dec 2026)
 `DASHBOARD_ACCESS=open` removes the sign-in. Visitors pick a view (Owner summary, Investment Head, or one family) from a drop-down. This is a **deliberate deviation from brief section 9.4** ("each family representative can only access their own family"): with no login, **anyone with the link can open any view, including every family's share and the Investment Head's evidence and costs.** Mitigations: guests are read-only; they can never obtain the admin role; `/internal/tick` and `/internal/test-mail` still need `TICK_SECRET`; email metadata is hidden from the open System view; a warning banner is always shown. Default is `login` (role-based, passwords from `BOOTSTRAP_PASSWORD_*`); set `DASHBOARD_ACCESS=login` and the five passwords to restore the brief's separation. Tests: `tests/test_api.py::test_open_access_*`.
+
+
+## Alignment with the reference build (owner decision, 16 Dec 2026)
+The owner asked to follow `harshitsinha-boop/anchorline-pilot`, whose build states the submission deadline moved and the pilot runs **16–23 Dec 2026** (six sessions: 16, 17, 18, 21, 22, 23; 19–20 Dec is a weekend). *This extension is taken from that repo and the owner's instruction; it is not independently confirmed by the original brief, which said 14–18 Dec.* Adopted here (design only, no code copied):
+- Window 16–23 Dec (`policy.PILOT_WINDOW`; immutable envelope 14–23 Dec). A still-baseline production policy is aligned once, as a versioned `operator_config` change; an email-made policy is never overridden.
+- Pre-open report 08:45 ET (19:15 IST). Final report after the close on 23 Dec.
+- Hold ≤ 2 trading days, never across a weekend/holiday gap (`no_weekend_hold`): a Friday entry is closed the same Friday.
+- Story rules (deterministic, fail closed): older than 18 h before the open or 2 h intraday is not used; third-party stories must name the registered company behind the ticker (the Tesco/TSCO trap) and their link must open (HTTP 200), be English, not paywalled, and carry the headline.
+**Not adopted (yet):** one-time confirmation codes for weakening emails (we refuse hard-limit relaxations outright), Form 4 / press-wire / FDA / Finnhub sources, trust-weighted sizing as in his formula, `/verify` and `/status` pages. Live behaviour of the new link check is unverified.

@@ -1,6 +1,6 @@
 # System architecture (PRD + SYSTEM_ARCHITECTURE + DATABASE_SCHEMA summary)
 
-**Purpose.** Autonomous, news-driven US-equity **paper** trading pilot for Anchorline Capital (Alpaca paper only, pretend USD 100,000). Pilot sessions 14–18 Dec 2026 (America/New_York), displayed in ET and IST.
+**Purpose.** Autonomous, news-driven US-equity **paper** trading pilot for Anchorline Capital (Alpaca paper only, pretend USD 100,000). Pilot sessions 16–23 Dec 2026 (America/New_York; the original brief said 14–18 Dec, the owner followed the extended window of the reference build), displayed in ET and IST.
 
 ## Components
 | Layer | Module | Notes |

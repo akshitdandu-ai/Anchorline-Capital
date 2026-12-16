@@ -22,7 +22,7 @@ from .reports import send_report
 
 log = logging.getLogger("anchorline.sched")
 LEASE_S = 240
-PREOPEN_ET = (9, 0)
+PREOPEN_ET = (8, 45)      # 08:45 ET = 19:15 IST, before the open (reference build)
 LATE_AFTER = timedelta(minutes=10)
 BACKOFF = [30, 60, 120, 300, 600]
 
@@ -59,9 +59,25 @@ def enqueue(s: Session, name: str, run_key: str, due_at: datetime) -> bool:
         return False
 
 
+def reconcile_pending(s: Session, pol, today: date) -> None:
+    """If the pilot window or report time changed, pending fixed jobs that no longer match are removed or re-timed (never done jobs)."""
+    sessions = set(clock.pilot_sessions(pol.pilot_start, pol.pilot_end))
+    for j in s.scalars(select(Job).where(Job.status == "pending", Job.name.in_(("preopen_report", "eod", "final_report")))).all():
+        try:
+            d = date.fromisoformat(j.run_key.split(":")[1])
+        except Exception:
+            continue
+        if d not in sessions or (j.name == "final_report" and d != pol.pilot_end):
+            s.delete(j)
+        elif j.name == "preopen_report":
+            j.due_at = datetime(d.year, d.month, d.day, *PREOPEN_ET, tzinfo=clock.NY).astimezone(clock.UTC)
+    s.commit()
+
+
 def plan_fixed(s: Session, now: datetime) -> None:
     pol, _ = current_policy(s)
     today = clock.to_ny(now).date()
+    reconcile_pending(s, pol, today)
     for d in clock.pilot_sessions(pol.pilot_start, pol.pilot_end):
         if d < today:
             continue                                     # never plan/backfill the past

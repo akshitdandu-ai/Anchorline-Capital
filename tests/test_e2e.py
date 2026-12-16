@@ -114,7 +114,7 @@ def test_report_never_claims_delivery_and_flags_missed_sessions(session, broker)
     rt, mail = make_rt(broker, None)
     scheduler.run_due(rt, session, T0, owner="w")
     g = gather(session, T0.date(), T0)
-    assert g["gap_sessions_without_system_activity"] == ["2026-12-14", "2026-12-15"]
+    assert g["gap_sessions_without_system_activity"] == []      # window is 16-23 Dec: 14-15 Dec are outside the pilot, not "missed"
     _, text = render_text(g)
     assert "not proof of inbox delivery" in text and "Delivered" not in text
 

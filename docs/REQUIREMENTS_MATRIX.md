@@ -8,7 +8,7 @@ Status: **T** = implemented and simulation-tested, **L** = needs live verificati
 | USD 100,000 pretend capital | `config.INITIAL_CAPITAL`, `queries.portfolio` | `test_api` | T |
 | Entry needs a specific public news event + persisted reason + source link | `analyst.py`, `rationale.py`, `execution.try_enter` | `test_analyst`, `test_e2e` | T (L: real feeds) |
 | No stock > 10% of portfolio | `policy.HARD_MAX_POSITION_PCT`, `risk.size_buy`, corrective sells | `test_core`, `test_execution` | T |
-| Sell within 3 trading days (entry session = day 1) | `clock.exit_deadline_session`, `execution.manage_exits` | `test_core`, `test_execution` | T |
+| Sell within 3 trading days (entry session = day 1); default hold is **2 days and never over a weekend** (immutable ceiling stays 3) | `clock.exit_deadline_session`, `policy.no_weekend_hold`, `execution.manage_exits` | `test_core`, `test_execution` | T |
 | Cash never exhausted; no margin | `risk.size_buy` (actual cash, reserve, buffer) | `test_core` | T |
 | Seek 20 round trips, never force | `queries.round_trips`, all gates | `test_e2e` | T |
 | Learn source weights after completed trades | `learning.py` | `test_core` | T |

@@ -60,11 +60,12 @@ def _is_public_ip(host: str) -> bool:
     return True
 
 
-def check_url(url: str, allowed_hosts: set[str], resolve: bool = True) -> None:
+def check_url(url: str, allowed_hosts: set[str] | None, resolve: bool = True) -> None:
+    """allowed_hosts=None means "any public https host" (used only for link verification); private/loopback addresses are always refused."""
     u = urlparse(url)
     if u.scheme != "https":
         raise FetchBlocked(f"non-https URL refused: {url[:80]}")
-    if (u.hostname or "").lower() not in allowed_hosts:
+    if allowed_hosts is not None and (u.hostname or "").lower() not in allowed_hosts:
         raise FetchBlocked(f"host not in allowlist: {u.hostname}")
     if u.port not in (None, 443):
         raise FetchBlocked("non-standard port refused")
@@ -72,7 +73,7 @@ def check_url(url: str, allowed_hosts: set[str], resolve: bool = True) -> None:
         raise FetchBlocked("host resolves to a non-public address")
 
 
-def safe_get(client: httpx.Client, url: str, allowed_hosts: set[str], headers: dict | None = None, resolve: bool = True) -> httpx.Response:
+def safe_get(client: httpx.Client, url: str, allowed_hosts: set[str] | None, headers: dict | None = None, resolve: bool = True) -> httpx.Response:
     """Allowlisted https GET; redirects followed manually (<=3) with every hop re-validated; body size capped."""
     for _ in range(4):
         check_url(url, allowed_hosts, resolve)

@@ -9,14 +9,18 @@ class TickerResolver:
     cik_to_tickers: dict[int, list[str]] = field(default_factory=dict)
     tradable: set[str] = field(default_factory=set)       # active, tradable symbols per broker asset list
     sectors: dict[str, str] = field(default_factory=dict)  # ticker -> sector (from a maintained map; unknown -> None)
+    names: dict[str, str] = field(default_factory=dict)    # ticker -> registered company name (SEC company_tickers title)
 
     @classmethod
     def from_sec_company_tickers(cls, payload: dict, tradable: set[str], sectors: dict[str, str] | None = None) -> "TickerResolver":
         """payload = https://www.sec.gov/files/company_tickers.json  ({"0": {"cik_str": 320193, "ticker": "AAPL", ...}})"""
         m: dict[int, list[str]] = {}
+        names: dict[str, str] = {}
         for row in payload.values():
             m.setdefault(int(row["cik_str"]), []).append(str(row["ticker"]).upper())
-        return cls(m, set(tradable), sectors or {})
+            if row.get("title"):
+                names[str(row["ticker"]).upper()] = str(row["title"])
+        return cls(m, set(tradable), sectors or {}, names)
 
     def from_cik(self, cik: int) -> tuple[str | None, str | None]:
         cands = sorted({t for t in self.cik_to_tickers.get(int(cik), [])})

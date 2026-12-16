@@ -148,7 +148,7 @@ class Executor:
         trade = Trade(ticker=t, sector=c.sector, state="reserved", event_id=c.event_id, opportunity_id=c.opportunity_id,
                       policy_version=policy_version, entry_limit=limit, planned_qty=decision.qty,
                       reserved_notional=decision.notional, entry_session=sess.isoformat(),
-                      exit_deadline_session=clock.exit_deadline_session(sess, policy.max_holding_sessions, policy.pilot_end).isoformat())
+                      exit_deadline_session=clock.exit_deadline_session(sess, policy.max_holding_sessions, policy.pilot_end, policy.no_weekend_hold).isoformat())
         s.add(trade)
         s.flush()
         sizing = {"proposed_qty": str(decision.qty), "entry_limit_price": str(limit), "entry_price_reference_ask": str(quote.ask),
@@ -305,7 +305,7 @@ class Executor:
             if extra > 0:
                 q = Trade(ticker=sym, state="open", quarantined=True, entry_qty=extra, entry_avg_price=p.avg_entry_price, entry_at=now,
                           entry_session=clock.to_ny(now).date().isoformat(), exit_deadline_session=clock.exit_deadline_session(
-                              clock.session_on_or_before(clock.to_ny(now).date()), policy.max_holding_sessions, policy.pilot_end).isoformat(),
+                              clock.session_on_or_before(clock.to_ny(now).date()), policy.max_holding_sessions, policy.pilot_end, policy.no_weekend_hold).isoformat(),
                           planned_qty=extra, policy_version=None)
                 s.add(q)
                 s.flush()
@@ -333,7 +333,7 @@ class Executor:
             t.entry_at = min(f.filled_at for f in buys)
             first_session = clock.to_ny(t.entry_at).date()
             t.entry_session = first_session.isoformat()  # lifecycle clock starts at first FILL, from persisted data
-            t.exit_deadline_session = clock.exit_deadline_session(first_session, policy.max_holding_sessions, policy.pilot_end).isoformat()
+            t.exit_deadline_session = clock.exit_deadline_session(first_session, policy.max_holding_sessions, policy.pilot_end, policy.no_weekend_hold).isoformat()
             if t.stop_price is None:
                 t.stop_price = q2(t.entry_avg_price * (Decimal(1) - policy.stop_loss_pct / PCT))
                 t.target_price = q2(t.entry_avg_price * (Decimal(1) + policy.take_profit_pct / PCT))

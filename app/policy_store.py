@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import PolicyVersion, audit
-from .policy import Policy, apply_changes, diff_policies, policy_hash, policy_to_json
+from .policy import PILOT_WINDOW, Policy, apply_changes, diff_policies, policy_hash, policy_to_json
 
 
 def latest_row(s: Session) -> PolicyVersion | None:
@@ -31,6 +31,21 @@ def ensure_baseline(s: Session, now: datetime, pilot_start=None, pilot_end=None)
     audit(s, "policy.baseline", {"version": 1})
     s.flush()
     return row
+
+
+def sync_operator_defaults(s: Session, now: datetime) -> PolicyVersion | None:
+    """One-time, versioned alignment of a STILL-BASELINE policy (never touched by an authenticated email) to the code's current
+    operator defaults (pilot window, holding rule). Never overrides an email-made change."""
+    row = latest_row(s)
+    if row is None or row.source != "baseline":
+        return None
+    want = {"pilot_start": PILOT_WINDOW[0], "pilot_end": PILOT_WINDOW[1], "max_holding_sessions": 2}
+    have = Policy(**row.values)
+    changes = {k: v for k, v in want.items() if getattr(have, k) != v}
+    if not changes:
+        return None
+    pv, errs = apply_policy_change(s, changes, source="operator_config", now=now)
+    return pv
 
 
 def current_policy(s: Session) -> tuple[Policy, int]:

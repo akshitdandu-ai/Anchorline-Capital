@@ -179,3 +179,94 @@ def test_quarantined_trades_never_teach(session):
     t = _closed_trade(session, "5.0", 99)
     t.quarantined = True
     assert update_on_close(session, t) == []
+
+
+# ---------------- reference-build alignment (16 Dec 2026): window, 2-day hold, no weekend hold, news checks ----------------
+from datetime import date as _date  # noqa: E402
+
+
+def test_pilot_window_is_16_to_23_dec_six_sessions():
+    from app import clock
+    from app.policy import Policy
+    p = Policy()
+    assert (p.pilot_start, p.pilot_end) == (_date(2026, 12, 16), _date(2026, 12, 23))
+    assert [str(d) for d in clock.pilot_sessions(p.pilot_start, p.pilot_end)] == ["2026-12-16", "2026-12-17", "2026-12-18", "2026-12-21", "2026-12-22", "2026-12-23"]
+
+
+def test_two_day_hold_and_never_over_a_weekend():
+    from app import clock
+    end = _date(2026, 12, 23)
+    assert clock.exit_deadline_session(_date(2026, 12, 16), 2, end, True) == _date(2026, 12, 17)       # Wed -> Thu
+    assert clock.exit_deadline_session(_date(2026, 12, 17), 2, end, True) == _date(2026, 12, 18)       # Thu -> Fri
+    assert clock.exit_deadline_session(_date(2026, 12, 18), 2, end, True) == _date(2026, 12, 18)       # Fri: sold the same day, never over the weekend
+    assert clock.exit_deadline_session(_date(2026, 12, 18), 2, end, False) == _date(2026, 12, 21)      # without the rule it would be Monday
+    assert clock.exit_deadline_session(_date(2026, 12, 22), 2, end, True) == _date(2026, 12, 23)
+
+
+def test_linkcheck_company_name_and_link_rules():
+    from app.news import linkcheck as lc
+    ok, _ = lc.company_named("TSCO", "TRACTOR SUPPLY CO /DE/", "Tesco raises profit forecast as grocery sales grow")
+    assert not ok                                                       # the Tesco / Tractor Supply trap
+    assert lc.company_named("TSCO", "TRACTOR SUPPLY CO /DE/", "Tractor Supply beats estimates")[0]
+    assert lc.company_named("ABC", "ABC HOLDINGS INC", "Shares jumped (NASDAQ: ABC) after the update")[0]
+    assert not lc.company_named("ABC", None, "anything")[0]            # fail closed: no registered name
+    body = "the company said that the results for the quarter were strong and the board approved a plan to expand in the new year " * 12
+    assert lc.link_ok(200, body, "Company results strong quarter board approved expand")[0]
+    assert not lc.link_ok(404, body, "x")[0]
+    assert not lc.link_ok(200, "Subscribe to read this story " + body, "results strong")[0]
+    assert not lc.link_ok(200, body, "Totally different headline about volcanoes erupting")[0]   # list page / different story
+    assert not lc.link_ok(200, "der die das und nicht ein ist von mit auf für " * 40, "die")[0]   # not English
+
+
+def test_stale_story_is_not_analysed(session):
+    from datetime import timedelta
+    from app.analyst import prefilter
+    from tests.test_analyst import mk_event
+    from tests.conftest import T0
+    ev = mk_event(session)
+    ev.published_at = T0 - timedelta(hours=19)
+    assert "older than 18" in prefilter(ev, T0, 18)
+    ev.published_at = T0 - timedelta(hours=17)
+    assert prefilter(ev, T0, 18) is None
+    ev.published_at = T0 - timedelta(hours=3)
+    assert "older than 2" in prefilter(ev, T0, 2)
+
+
+def test_baseline_policy_is_aligned_once_and_stale_jobs_are_reconciled(session):
+    from datetime import datetime, timezone
+    from app import scheduler
+    from app.models import Job
+    from app.policy import Policy
+    from app.policy_store import current_policy, ensure_baseline, sync_operator_defaults
+    now = datetime(2026, 12, 16, 11, 0, tzinfo=timezone.utc)
+    old = _date(2026, 12, 14), _date(2026, 12, 18)
+    ensure_baseline(session, now, *old)                                    # what production had: the brief's 14-18 window, 3-day hold
+    from app.policy_store import latest_row
+    row = latest_row(session)
+    vals = dict(row.values); vals["max_holding_sessions"] = 3
+    row.values = vals
+    session.commit()
+    pv = sync_operator_defaults(session, now)
+    assert pv is not None and pv.source == "operator_config" and pv.version == 2
+    p, v = current_policy(session)
+    assert (p.pilot_start, p.pilot_end, p.max_holding_sessions, v) == (_date(2026, 12, 16), _date(2026, 12, 23), 2, 2)
+    assert sync_operator_defaults(session, now) is None                    # idempotent
+    # stale pending jobs from the old plan: 09:00 report, an 18 Dec final report
+    session.add(Job(name="preopen_report", run_key="preopen:2026-12-16", due_at=datetime(2026, 12, 16, 14, 0, tzinfo=timezone.utc)))
+    session.add(Job(name="final_report", run_key="final:2026-12-18", due_at=datetime(2026, 12, 18, 21, 30, tzinfo=timezone.utc)))
+    session.commit()
+    scheduler.plan_fixed(session, now)
+    keys = {j.run_key: j for j in session.query(Job).all()}
+    assert "final:2026-12-18" not in keys and "final:2026-12-23" in keys
+    assert keys["preopen:2026-12-16"].due_at.replace(tzinfo=timezone.utc) == datetime(2026, 12, 16, 13, 45, tzinfo=timezone.utc)   # 08:45 ET
+
+
+def test_email_changed_policy_is_never_overridden_by_operator_sync(session):
+    from datetime import datetime, timezone
+    from app.policy_store import apply_policy_change, current_policy, ensure_baseline, sync_operator_defaults
+    now = datetime(2026, 12, 16, 11, 0, tzinfo=timezone.utc)
+    ensure_baseline(session, now)
+    apply_policy_change(session, {"max_holding_sessions": 1}, source="email", now=now)
+    session.commit()
+    assert sync_operator_defaults(session, now) is None
+    assert current_policy(session)[0].max_holding_sessions == 1

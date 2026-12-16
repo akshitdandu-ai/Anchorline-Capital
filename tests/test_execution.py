@@ -30,7 +30,7 @@ def test_happy_path_entry_fill_reconcile(session, broker, policy):
     rep = ex.reconcile(session, policy, T0)
     session.refresh(t)
     assert t.state == "open" and t.entry_qty == o.qty and t.stop_price and t.target_price
-    assert t.entry_session == "2026-12-16" and t.exit_deadline_session == "2026-12-18"
+    assert t.entry_session == "2026-12-16" and t.exit_deadline_session == "2026-12-17"      # 2-session hold (reference build)
     assert t.entry_qty * t.entry_avg_price <= D("100000") * D("0.10")
 
 
@@ -158,7 +158,7 @@ def test_deadline_exit_inside_liquidation_window_then_closed_once(session, broke
     ex = Executor(broker)
     t, _ = enter(session, ex, cand(session), policy)
     broker.auto_fill_marketable(); ex.reconcile(session, policy, T0)
-    last_day = datetime(2026, 12, 18, 20, 10, tzinfo=UTC)   # 15:10 ET, 50 min before close, deadline session
+    last_day = datetime(2026, 12, 17, 20, 10, tzinfo=UTC)   # 15:10 ET, 50 min before close, deadline session (day 2)
     broker.now = last_day
     acts = ex.manage_exits(session, policy, last_day)
     assert any(a["action"] == "exit_submitted" and a["reason"] == "holding_deadline" for a in acts)

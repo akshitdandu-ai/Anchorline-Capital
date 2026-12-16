@@ -9,8 +9,8 @@ from urllib.parse import urlparse
 
 PAPER_HOST = "paper-api.alpaca.markets"
 DATA_HOST = "data.alpaca.markets"
-BRIEF_PILOT_START = date(2026, 12, 14)
-BRIEF_PILOT_END = date(2026, 12, 18)
+BRIEF_PILOT_START = date(2026, 12, 16)   # default pilot window (owner decision: 16-23 Dec; the original brief said 14-18 Dec)
+BRIEF_PILOT_END = date(2026, 12, 23)
 INITIAL_CAPITAL = Decimal("100000")
 
 

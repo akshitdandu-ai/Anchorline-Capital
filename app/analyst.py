@@ -104,10 +104,12 @@ def _norm(t: str) -> str:
     return re.sub(r"\s+", " ", (t or "").lower()).strip()
 
 
-def prefilter(ev: NewsEvent, now: datetime) -> str | None:
+def prefilter(ev: NewsEvent, now: datetime, max_age_hours: float | None = None) -> str | None:
     """Deterministic gate BEFORE any paid LLM call. Returns a reason to skip, or None."""
     if ev.status != "new" or not ev.is_cluster_primary:
         return "not a new cluster-primary event"
+    if max_age_hours is not None and ev.published_at is not None and (now - ev.published_at).total_seconds() > max_age_hours * 3600:
+        return f"story older than {max_age_hours:g}h"
     if ev.kind not in ("official_disclosure", "original"):
         return f"kind {ev.kind} is not actionable"
     if not ev.ticker:

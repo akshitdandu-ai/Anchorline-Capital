@@ -14,7 +14,11 @@ HARD_MAX_POSITION_PCT = Decimal("10")      # brief: no stock > 10% of portfolio
 HARD_MAX_HOLDING_SESSIONS = 3              # brief: sell within three trading days
 HARD_MIN_CASH_RESERVE_PCT = Decimal("1")   # cash must never be exhausted
 HARD_MAX_CASH_RESERVE_PCT = Decimal("60")
-BRIEF_WINDOW = (date(2026, 12, 14), date(2026, 12, 18))
+BRIEF_WINDOW = (date(2026, 12, 14), date(2026, 12, 18))          # the original brief's nominal window (reference only)
+# Owner decision 16 Dec 2026 (follows the reference build): submission deadline moved, pilot runs 16-23 Dec (six US trading days:
+# 16,17,18,21,22,23; 19-20 Dec is a weekend). ALLOWED_WINDOW is the immutable envelope no email may widen.
+PILOT_WINDOW = (date(2026, 12, 16), date(2026, 12, 23))
+ALLOWED_WINDOW = (date(2026, 12, 14), date(2026, 12, 23))
 
 
 class Policy(BaseModel):
@@ -34,7 +38,8 @@ class Policy(BaseModel):
     daily_loss_halt_pct: Decimal = Decimal("2")
     drawdown_halt_pct: Decimal = Decimal("5")
     # holding / exits
-    max_holding_sessions: int = 3
+    max_holding_sessions: int = 2          # reference build: 2 trading days (brief allows 3, the immutable HARD limit)
+    no_weekend_hold: bool = True            # a position is never held across a weekend/holiday gap: it is sold in the session before it
     stop_loss_pct: Decimal = Decimal("4")
     take_profit_pct: Decimal = Decimal("6")
     liquidation_start_minutes_before_close: int = 60
@@ -47,6 +52,8 @@ class Policy(BaseModel):
     min_score: Decimal = Decimal("0.60")   # UNCALIBRATED judgement: score = weighted components x source multiplier x freshness; tune only with outcome data
     min_source_multiplier: Decimal = Decimal("0")   # "minimum source reliability" threshold
     event_max_age_hours: int = 24
+    news_max_age_premarket_hours: int = 18   # a story older than this before/after the session is not used
+    news_max_age_intraday_hours: int = 2     # ...or this during market hours
     max_gap_pct: Decimal = Decimal("6")
     max_spread_bps: Decimal = Decimal("40")
     min_avg_dollar_volume: Decimal = Decimal("1000000")   # measured on the configured data feed; IEX covers only a few % of consolidated volume (raise to ~20M on SIP)
@@ -55,8 +62,8 @@ class Policy(BaseModel):
     blocked_tickers: list[str] = Field(default_factory=list)
     excluded_sectors: list[str] = Field(default_factory=list)
     allowed_sources: list[str] | None = None        # None = all registered sources
-    pilot_start: date = BRIEF_WINDOW[0]
-    pilot_end: date = BRIEF_WINDOW[1]
+    pilot_start: date = PILOT_WINDOW[0]
+    pilot_end: date = PILOT_WINDOW[1]
     # ranking weights (sum normalised at use)
     weights: dict[str, Decimal] = Field(default_factory=lambda: {
         "evidence": Decimal("0.25"), "materiality": Decimal("0.25"), "surprise": Decimal("0.20"),
@@ -106,8 +113,8 @@ def validate_bounds(p: Policy) -> list[str]:
         e.append("min_source_multiplier must be in [0,1.2]")
     if p.pilot_end < p.pilot_start:
         e.append("pilot_end before pilot_start")
-    if p.pilot_start < BRIEF_WINDOW[0] or p.pilot_end > BRIEF_WINDOW[1]:
-        e.append(f"pilot dates must stay inside the brief window {BRIEF_WINDOW[0]}..{BRIEF_WINDOW[1]} (needs clarification to extend)")
+    if p.pilot_start < ALLOWED_WINDOW[0] or p.pilot_end > ALLOWED_WINDOW[1]:
+        e.append(f"pilot dates must stay inside the allowed window {ALLOWED_WINDOW[0]}..{ALLOWED_WINDOW[1]} (needs clarification to extend)")
     if p.liquidation_start_minutes_before_close < p.market_exit_minutes_before_close:
         e.append("liquidation window must start before market-exit escalation")
     if sum(p.weights.values()) <= 0:
