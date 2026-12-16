@@ -262,3 +262,19 @@ def test_landing_trade_detail_rules_and_inbox(client):
                            kind="report", status="accepted", idempotency_key="k1"))
     I = client.get("/api/inbox").json()["messages"]
     assert [m["subject"] for m in I] == ["Pre-open report"] and "SECRET" not in str(I) and "stranger" not in str(I) and "squad_1" not in str(I)
+
+
+def test_news_gate_checks_flow_countdown_and_friendly_404(client):
+    for p in ("/api/news", "/api/gate-checks"):
+        assert client.get(p).status_code == 401, p
+    login(client, "anand")
+    L = client.get("/api/landing").json()
+    assert {"read", "analysed", "scored", "checked", "passed", "orders"} <= set(L["flow"])
+    assert L["cash_floor_pct"] and (L["next"] is None or len(L["next"]["steps"]) == 6)
+    n = client.get("/api/news").json()
+    assert "cards" in n and "counts" in n
+    assert client.get("/api/gate-checks").json() == {"checks": []}
+    r = client.get("/not/a/page")
+    assert r.status_code == 404 and "text/html" in r.headers["content-type"]          # friendly page, real 404
+    assert client.get("/api/not-a-route").status_code == 404 and "text/html" not in client.get("/api/not-a-route").headers["content-type"]
+    assert client.get("/news").status_code == 200

@@ -50,7 +50,7 @@ async function api(path, opts = {}) {
 }
 
 /* ---------------------------------------------------------------- routing: one address per page and per person */
-const PLAIN = { "/": "overview", "/trades": "trades", "/ideas": "ideas", "/rules": "rules", "/inbox": "inbox", "/sources": "sources", "/status": "status", "/verify": "verify", "/costs": "costs", "/system": "system", "/karthik": "karthik", "/owner": "owner", "/family": "family" };
+const PLAIN = { "/": "overview", "/trades": "trades", "/news": "news", "/ideas": "ideas", "/rules": "rules", "/inbox": "inbox", "/sources": "sources", "/status": "status", "/verify": "verify", "/costs": "costs", "/system": "system", "/karthik": "karthik", "/owner": "owner", "/family": "family" };
 function matchRoute(path) {
   path = path.replace(/\/+$/, "") || "/";
   let m;
@@ -146,7 +146,7 @@ function header(route) {
   if (a.owner) items.push(["/owner", "Owner", here === "owner"]);
   items.push(["/verify", "Verify", here === "verify"]);
   const link = ([href, label, on]) => h("a", { href, "data-go": "", "aria-current": on ? "page" : null }, label);
-  const sheet = state.menuOpen ? h("nav", { class: "sheet", id: "menu", "aria-label": "All pages" }, [...items, ["/ideas", "Ideas skipped", here === "ideas"], ["/rules", "Rules", here === "rules"], ["/inbox", "Inbox", here === "inbox"], ["/sources", "Sources", here === "sources"], ["/status", "Status", here === "status"]].map(link)) : null;
+  const sheet = state.menuOpen ? h("nav", { class: "sheet", id: "menu", "aria-label": "All pages" }, [...items, ["/news", "News", here === "news"], ["/ideas", "Ideas skipped", here === "ideas"], ["/rules", "Rules", here === "rules"], ["/inbox", "Inbox", here === "inbox"], ["/sources", "Sources", here === "sources"], ["/status", "Status", here === "status"]].map(link)) : null;
   const logo = h("a", { class: "logo", href: "/", "data-go": "" }, icon("anchor", 24), h("span", {}, "Anchorline"));
   const cta = h("a", { class: "cta", href: "/verify", "data-go": "" }, "How to verify");
   return h("header", { class: "nav" }, logo, h("nav", { class: "menu", "aria-label": "Main" }, items.map(link)), cta,
@@ -154,7 +154,7 @@ function header(route) {
 }
 function subPills(route) {
   const a = allowed(), here = route.view;
-  const pills = [["/trades", "Trades", here === "trades" || here === "trade"], ["/ideas", "Ideas skipped", here === "ideas"], ["/rules", "Rules", here === "rules"], ["/inbox", "Inbox", here === "inbox"], ["/sources", "Sources", here === "sources"], ["/status", "Status", here === "status"]];
+  const pills = [["/trades", "Trades", here === "trades" || here === "trade"], ["/news", "News", here === "news"], ["/ideas", "Ideas skipped", here === "ideas"], ["/rules", "Rules", here === "rules"], ["/inbox", "Inbox", here === "inbox"], ["/sources", "Sources", here === "sources"], ["/status", "Status", here === "status"]];
   if (a.costs) pills.push(["/costs", "Daily costs", here === "costs"], ["/system", "System", here === "system"]);
   if (a.karthik) pills.push(["/karthik", "Karthik", here === "karthik"]);
   if (a.family) pills.push([familyHref(), "Family", here === "family"]);
@@ -172,15 +172,96 @@ async function viewBar() {
   return h("div", { class: "viewbar" }, h("label", {}, "Viewing as "), sel, h("span", {}, "Open access: this dashboard has no sign-in, so anyone with the link can open any view."));
 }
 
+
+/* ---------------------------------------------------------------- extra widgets (real data only; the one decorative piece is labelled as such) */
+/* Decoration only: a drawn candlestick chart with no prices on it, behind the headline. */
+function candles() {
+  const W = 1200, H = 420, STEP = 16, N = Math.ceil(W / STEP);
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const level = (x) => 235 + Math.sin(x / 150) * 70 + Math.sin(x / 41) * 20 - (x / W) * 55;
+  const parts = []; let open = level(0);
+  for (let i = 0; i < N; i++) {
+    const x = i * STEP + 3, close = level(x + STEP) + (rnd() - 0.5) * 30, up = close < open, top = Math.min(open, close), hgt = Math.max(4, Math.abs(close - open)), col = up ? "#1fc46b" : "#b04038";
+    parts.push(s("line", { x1: x + 4, x2: x + 4, y1: (top - 3 - rnd() * 14).toFixed(1), y2: (top + hgt + 3 + rnd() * 14).toFixed(1), stroke: col, "stroke-width": 1.2 }),
+      s("rect", { x, y: top.toFixed(1), width: 8, height: hgt.toFixed(1), rx: 1, fill: col }));
+    open = close;
+  }
+  return s("svg", { class: "candles", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true", focusable: "false" }, ...parts);
+}
+const OUTCOME = { traded: ["Bought", "good"], stopped: ["Passed scoring, stopped by a rule", "warn"], skipped: ["Read, not traded", "warn"], refused: ["Refused by a check", "bad"], waiting: ["Waiting to be read", ""], duplicate: ["Duplicate of another story", ""] };
+/* A moving row of the latest headlines. Stops under the pointer, while focused, and with its button; stays still if the visitor asks for less motion. */
+function marquee(cards) {
+  const items = cards.slice(0, 14);
+  if (!items.length) return null;
+  const one = (hidden) => h("div", Object.assign({ class: "mq-set" }, hidden ? { "aria-hidden": "true", inert: "" } : {}),
+    items.map(c => h("span", { class: "mq-item" }, tag((OUTCOME[c.outcome] || [c.outcome])[0], (OUTCOME[c.outcome] || [])[1] || ""), " ", ext(c.url, c.headline.length > 110 ? c.headline.slice(0, 107) + "…" : c.headline), h("small", {}, " " + c.source))));
+  const root = h("section", { class: "mq", "aria-label": "Latest headlines the system has read" });
+  const track = h("div", { class: "mq-track", style: `--mq-time:${Math.max(30, items.length * 7)}s` }, one(false), one(true));
+  const btn = h("button", { class: "mq-btn", type: "button", "aria-pressed": "false", onclick: () => { const off = root.classList.toggle("off"); btn.setAttribute("aria-pressed", String(off)); btn.lastChild.textContent = off ? "Play headlines" : "Pause headlines"; } },
+    icon("pulse", 14), h("span", { class: "sr" }, "Pause headlines"));
+  root.append(h("div", { class: "mq-window" }, track), btn);
+  return root;
+}
+const two = (n) => String(n).padStart(2, "0");
+function countdownText(ms) { const x = Math.max(0, Math.floor(ms / 1000)); return `${two(Math.floor(x / 3600))}:${two(Math.floor(x / 60) % 60)}:${two(x % 60)}`; }
+/* Counts down to the next step of the trading day. Uses the server's clock as the starting point so a wrong laptop clock cannot mislead. */
+function nextUp(nx) {
+  if (!nx) return card("Next up", h("p", { class: "empty" }, "The pilot's trading days are over."));
+  const base = new Date(nx.now).getTime(), t0 = Date.now(), steps = nx.steps.map(x => ({ ...x, ms: new Date(x.at).getTime() })), nowMs = () => base + (Date.now() - t0);
+  const out = h("b", { class: "cd", role: "timer", "aria-live": "off" }), what = h("span", {}), list = h("ol", { class: "steps" });
+  const paint = () => {
+    const n = nowMs(), i = steps.findIndex(x => x.ms > n);
+    what.textContent = i < 0 ? "All steps for today are done" : steps[i].label;
+    out.textContent = i < 0 ? "done" : countdownText(steps[i].ms - n);
+    [...list.children].forEach((li, k) => { li.className = k < (i < 0 ? steps.length : i) ? "done" : k === i ? "next" : ""; });
+  };
+  steps.forEach(x => list.append(h("li", {}, h("span", {}, x.label), h("small", {}, fmtT(x.at)))));
+  paint();
+  const id = setInterval(() => { if (!out.isConnected) { clearInterval(id); return; } paint(); }, 1000);
+  return card("Next up · " + nx.session, h("p", { class: "next" }, what, out), list);
+}
+function pips(done, open, total) {
+  return h("div", { class: "pips", role: "img", "aria-label": `${done} completed and ${open} open, of ${total} wanted` }, Array.from({ length: total }, (_, i) => h("i", { class: i < done ? "full" : i < done + open ? "half" : "" })));
+}
+function cashBar(cashPct, floor) {
+  const inv = Math.max(0, 100 - cashPct);
+  return h("div", {}, h("div", { class: "bar", role: "img", "aria-label": `${inv.toFixed(0)} percent in stocks, ${cashPct.toFixed(0)} percent in cash` }, h("i", { style: `width:${inv}%` }), h("b", { class: "floor", style: `left:${100 - floor}%`, title: `Cash floor ${floor}%` })),
+    h("p", { class: "muted" }, `${inv.toFixed(1)}% in stocks · ${cashPct.toFixed(1)}% cash · the cash floor is ${floor}%`));
+}
+const arrow = () => s("svg", { class: "flowarrow", viewBox: "0 0 44 24", "aria-hidden": "true" }, s("path", { class: "rail", d: "M2 12H36" }), s("path", { class: "dash", d: "M2 12H36" }), s("path", { class: "head", d: "M31 5l8 7-8 7" }));
+function flow(f) {
+  const steps = [["Stories read", f.read, "from public sources"], ["Analysed by the AI", f.analysed, "it only proposes"], ["Scored in code", f.scored, "ranked ideas"], ["Passed the twelve checks", f.passed, `of ${f.checked} tried`], ["Orders sent", f.orders, "to Alpaca paper"]];
+  return h("div", { class: "flow" }, steps.flatMap(([l, n, sub], i) => [i ? arrow() : null, h("div", { class: "fstep" }, h("strong", {}, String(n)), h("span", {}, l), h("small", {}, sub))]));
+}
+const ICON_CHECK = (p) => p === true ? h("span", { class: "ck ok", title: "passed" }, "✓") : p === false ? h("span", { class: "ck no", title: "failed" }, "✕") : h("span", { class: "ck na", title: "not reached" }, "–");
+function checksTable(checks) {
+  if (!checks || !checks.length) return h("p", { class: "empty" }, "No rule-check record was stored for this decision.");
+  return h("div", { class: "scroll" }, h("table", { class: "table checks" }, h("thead", {}, h("tr", {}, ["", "Check", "Found", "Needed"].map(x => h("th", { scope: "col" }, x)))),
+    h("tbody", {}, checks.map(c => h("tr", {}, h("td", {}, ICON_CHECK(c.passed)), h("td", {}, c.n + ". " + c.name), h("td", {}, c.found), h("td", { class: "muted" }, c.needed))))));
+}
+/* Recomputes the fingerprint in the reader's own browser, so nobody has to take the stored one on trust. */
+function hashCheck(text, expected) {
+  const out = h("span", { role: "status" });
+  const go = async () => {
+    try {
+      const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      const hex = [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+      out.replaceChildren(hex === expected ? h("span", { class: "up" }, "✓ The text above still gives the fingerprint stored when the trade was planned.") : h("span", { class: "down" }, "✕ The text gives a different fingerprint: ", h("span", { class: "mono" }, hex)));
+    } catch (e) { out.replaceChildren(h("span", { class: "muted" }, "This browser only allows the check on a secure page.")); }
+  };
+  return h("div", { class: "hashcheck" }, h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: go }, "Check the fingerprint"), out),
+    h("p", { class: "muted" }, "SHA-256 stored when the trade was planned: ", h("span", { class: "mono" }, expected)));
+}
+
 /* ---------------------------------------------------------------- pages */
 async function viewOverview() {
-  const d = await api("/api/landing"), p = d.portfolio, rt = d.round_trips, pl = d.pilot;
-  const hero = h("section", { class: "hero" }, h("h1", {}, h("em", {}, "Anchorline"), " Reads the News, Trades by the Rules."),
+  const [d, nb] = await Promise.all([api("/api/landing"), api("/api/news").catch(() => ({ cards: [] }))]), p = d.portfolio, rt = d.round_trips, pl = d.pilot;
+  const hero = h("section", { class: "hero" }, candles(), h("h1", {}, h("em", {}, "Anchorline"), " Reads the News, Trades by the Rules."),
     h("p", {}, `An autonomous pilot trading a $100,000 paper portfolio in US stocks, ${pl.start} to ${pl.end}. Every position starts from a dated public news event, carries a written reason, and clears code-enforced risk checks before it reaches the broker.`),
     h("div", { class: "actions" }, h("a", { class: "btn primary", href: "/trades", "data-go": "" }, "See every trade"), h("a", { class: "btn", href: "/verify", "data-go": "" }, "How to verify")));
   const search = h("input", { type: "search", placeholder: "Trade ID or ticker", "aria-label": "Search trades by ticker or trade ID", onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) go("/trades?q=" + encodeURIComponent(e.target.value.trim())); } });
   const side = h("aside", { class: "side" }, h("div", { class: "brand" }, icon("anchor", 22), "Anchorline"), search,
-    h("nav", { "aria-label": "Pages" }, [["/", "Overview", "home"], ["/trades", "Trades", "trend"], ["/ideas", "Ideas skipped", "ban"], ["/rules", "Rules", "file"], ["/inbox", "Inbox", "inbox"], ["/sources", "Sources", "wifi"], ["/status", "Status", "pulse"]]
+    h("nav", { "aria-label": "Pages" }, [["/", "Overview", "home"], ["/trades", "Trades", "trend"], ["/news", "News", "wifi"], ["/ideas", "Ideas skipped", "ban"], ["/rules", "Rules", "file"], ["/inbox", "Inbox", "inbox"], ["/sources", "Sources", "wifi"], ["/status", "Status", "pulse"]]
       .map(([href, label, ic]) => h("a", { href, "data-go": "", "aria-current": href === "/" ? "page" : null }, icon(ic), label))),
     h("div", { class: "promo" }, h("div", {}, pl.day_no ? `Pilot day ${pl.day_no} of ${pl.days_total}` : `${pl.days_total} pilot sessions`), h("div", {}, h("strong", {}, rt.completed), ` / ${rt.target} trades`), h("a", { href: "/verify", "data-go": "" }, "Verify")));
   const ageMin = p.available ? Math.round(p.age_seconds / 60) : null;
@@ -195,8 +276,24 @@ async function viewOverview() {
       h("div", { class: "stat" }, h("span", {}, "Portfolio value"), h("strong", {}, p.available ? money(p.equity, 0) : "—"), h("i", { class: tone(p.pnl) }, p.available ? pct(p.pnl_pct) : "")),
       h("div", { class: "stat" }, h("span", {}, "Completed trades"), h("strong", {}, rt.completed + " / " + rt.target), h("i", {}, d.open_positions + " open")),
       stats,
-      h("div", { class: "chartbox" }, h("h2", {}, "Account value over the pilot"), chart(d.series, d.benchmark))));
-  return h("div", {}, hero, h("div", { class: "panel" }, side, main));
+      h("div", { class: "chartbox" }, h("h2", {}, "Account value over the pilot"), chart(d.series, d.benchmark))),
+    h("div", { class: "extras" }, nextUp(d.next),
+      card("Where the money is", p.available && d.cash_pct != null ? cashBar(Number(d.cash_pct), Number(d.cash_floor_pct || 15)) : h("p", { class: "empty" }, "No account reading yet."), h("p", { class: "muted", style: "margin-top:14px" }, "Trades wanted: ", String(rt.completed), " done, ", String(d.open_positions), " open, of ", String(rt.target)), pips(rt.completed, d.open_positions, rt.target)),
+      Object.assign(card("Today's flow", flow(d.flow), h("p", { class: "muted" }, "Counted from the records since midnight New York time. Stories the sources refuse or the AI skips are normal; the system never forces a trade.")), { className: "card wide" })));
+  return h("div", {}, hero, marquee(nb.cards), h("div", { class: "panel" }, side, main));
+}
+
+
+async function viewNews() {
+  const d = await api("/api/news"), want = new URLSearchParams(location.search).get("o") || "all";
+  const list = d.cards.filter(c => want === "all" || c.outcome === want);
+  const pills = [["all", "All", d.cards.length], ...Object.keys(OUTCOME).filter(k => d.counts[k]).map(k => [k, OUTCOME[k][0], d.counts[k]])];
+  return h("div", { class: "stack" }, pageHead("News", "What the system has read, how it rated each story, and what it did about it. Every headline opens the original."),
+    h("nav", { class: "sub", "aria-label": "Filter by outcome" }, pills.map(([k, l, n]) => h("a", { href: k === "all" ? "/news" : "/news?o=" + k, "data-go": "", "aria-current": k === want ? "page" : null }, `${l} (${n})`))),
+    list.length ? h("div", { class: "newslist" }, list.map(c => h("article", { class: "newsrow" },
+      h("div", { class: "meta" }, tag((OUTCOME[c.outcome] || [c.outcome])[0], (OUTCOME[c.outcome] || [])[1] || ""), h("span", {}, c.source), c.ticker ? h("b", {}, c.ticker) : null, h("span", { class: "muted" }, "read " + fmtT(c.read_at))),
+      h("h3", {}, ext(c.url, c.headline)), c.why.length ? h("p", { class: "muted" }, c.why.join(" · ")) : null,
+      c.trade_id ? nav("/trades/" + c.trade_id, "Open the trade →") : null))) : card(null, h("p", { class: "empty" }, d.cards.length ? "Nothing in this group." : "No stories read yet.")));
 }
 
 async function viewTrades() {
@@ -227,7 +324,7 @@ async function viewTrade(route) {
   const news = card("1. The news", n ? [ext(n.url, n.headline), kv([["Source", n.source], ["Kind", n.kind], ["Published", fmtT(n.published_at)], ["Read by the system", fmtT(n.read_at)],
     rd.link_note ? ["Link", tag("could not be machine-checked", "warn")] : ["Link", tag("checked before buying", "good")]]),
     rd.link_note ? note(rd.link_note[0].toUpperCase() + rd.link_note.slice(1) + ".") : null,
-    n.saved_text ? h("div", {}, h("p", { class: "muted" }, "Text saved at the time"), h("div", { class: "quote" }, n.saved_text.slice(0, 1800))) : null] : h("p", { class: "empty" }, "No news record is linked to this trade."));
+    n.saved_text ? h("div", {}, h("p", { class: "muted" }, "Text saved at the time"), h("div", { class: "quote" }, n.saved_text.slice(0, 1800)), rd.news_text_sha256 ? hashCheck(n.saved_text, rd.news_text_sha256) : h("p", { class: "muted" }, "No fingerprint was stored for this older item.")) : null] : h("p", { class: "empty" }, "No news record is linked to this trade."));
   const reason = card("2. The reason, written before buying", h("p", {}, t.entry_rationale ? (rd.reason_for_entry || t.entry_rationale) : "No written reason recorded."),
     rd.evidence_excerpt ? h("div", { class: "quote" }, rd.evidence_excerpt) : null,
     kv([rd.what_is_new ? ["What is new", rd.what_is_new] : null, rd.expected_catalyst ? ["Expected catalyst", rd.expected_catalyst] : null, rd.expected_direction ? ["Expected direction", rd.expected_direction] : null,
@@ -239,12 +336,13 @@ async function viewTrade(route) {
   const measured = card("3. What the system measured", h("p", { class: "lead" }, "Code, not the AI, makes the final decision. These are the numbers it used for this trade, from rules version " + t.policy_version + "."),
     kv([o ? ["Score (must reach the minimum)", o.score] : null, o ? ["Decision", o.decision] : null, ...comps, sz.pct_of_equity != null ? ["Size, share of portfolio", sz.pct_of_equity + "%"] : null,
       sz.qty != null ? ["Shares planned", String(sz.qty)] : null, ["Rules version used", h("a", { class: "link", href: "/rules", "data-go": "" }, "version " + t.policy_version)]]));
+  const gate = card("The twelve rule checks, as stored when the trade was planned", rd.gate_checks ? checksTable(rd.gate_checks) : h("p", { class: "empty" }, "This trade was planned before rule checks were stored in this form."));
   const orders = card("4. Orders and fills (compare with Alpaca)", table([{ t: "Side", f: x => x.side }, { t: "Qty", num: 1, f: x => x.qty }, { t: "Limit", num: 1, f: x => x.limit_price ? money(x.limit_price) : "market" }, { t: "Status", f: x => stateTag(x.status) },
     { t: "Filled", num: 1, f: x => `${x.filled_qty} @ ${x.avg_fill_price ? money(x.avg_fill_price) : "—"}` }, { t: "Client order ID", f: x => h("span", { class: "mono" }, x.client_order_id) }, { t: "Alpaca order ID", f: x => h("span", { class: "mono" }, x.broker_order_id || "not yet assigned") }], t.orders, "No order was placed."));
   const exit = t.exit_rationale ? card("5. Why it was sold", h("p", {}, t.exit_rationale), kv([["Exit reason", t.exit_reason || "—"]])) : null;
   return h("div", { class: "stack" }, pageHead(`${t.ticker}: ${n ? n.headline : "trade"}`, null,
     [h("span", {}, "Trade ", h("b", { class: "mono" }, t.id)), h("span", {}, "State ", h("b", {}, t.state)), h("span", {}, "Rules ", h("b", {}, "version " + t.policy_version))]),
-    h("div", { class: "tags" }, stateTag(t.state), t.exit_reason ? tag("Sold: " + t.exit_reason.replace(/_/g, " ")) : null, t.quarantined ? tag("Quarantined: not counted", "bad") : null), bar, h("div", { class: "cols" }, news, reason), measured, orders, exit);
+    h("div", { class: "tags" }, stateTag(t.state), t.exit_reason ? tag("Sold: " + t.exit_reason.replace(/_/g, " ")) : null, t.quarantined ? tag("Quarantined: not counted", "bad") : null), bar, h("div", { class: "cols" }, news, reason), measured, gate, orders, exit);
 }
 
 async function viewIdeas() {
@@ -304,7 +402,7 @@ async function viewVerify() {
 }
 
 async function viewKarthik() {
-  const [o, c, r] = await Promise.all([api("/api/overview"), api("/api/costs"), api("/api/rules")]), p = o.portfolio, rt = o.round_trips;
+  const [o, c, r, gl] = await Promise.all([api("/api/overview"), api("/api/costs"), api("/api/rules"), api("/api/gate-checks").catch(() => ({ checks: [] }))]), p = o.portfolio, rt = o.round_trips;
   return h("div", { class: "stack" }, pageHead("Karthik: full evidence", "Account, rules, open problems and daily running costs in one place.", [h("span", {}, o.pilot.now)]),
     o.simulated ? note("SIMULATED DATA: figures come from a test fixture, not the Alpaca paper account.", true) : null,
     h("div", { class: "tiles" }, tile("Account value", p.available ? money(p.equity) : "—", p.available ? `${pct(p.pnl_pct)} since the start` : p.reason, tone(p.pnl)), tile("Today", p.available ? money(p.day_pnl) : "—", null, tone(p.day_pnl)), tile("Cash", p.available ? money(p.cash) : "—", p.available ? `${p.exposure_pct}% invested` : null),
@@ -312,6 +410,8 @@ async function viewKarthik() {
     h("div", { class: "cols" }, card("Rules in force" + (r.version ? ` (version ${r.version})` : ""), r.current.length ? kv(r.current.slice(0, 10).map(x => [x.label, h("span", {}, typeof x.value === "boolean" ? (x.value ? "Yes" : "No") : String(x.value), x.unit ? h("span", { class: "muted" }, " " + x.unit) : null)])) : h("p", { class: "empty" }, "None yet."), nav("/rules", "All rules →")),
       card("Daily costs", h("p", { class: "lead" }, "Known or estimated total ", h("strong", {}, money(c.known_total_usd)), c.unknown_items ? ` · ${c.unknown_items} item(s) with unknown cost` : ""), h("p", { class: "muted" }, c.note),
         table([{ t: "Day", f: x => x.day }, { t: "Provider", f: x => x.provider }, { t: "USD", num: 1, f: x => money(x.known_usd, 4) }, { t: "Units", num: 1, f: x => x.units }], c.lines.slice(0, 8), "No costs recorded yet."))),
+    card("Recent rule checks", h("p", { class: "lead" }, "Every time a story reached the twelve checks, the result is stored with what was found and what was needed. A dash means an earlier check had already stopped it."),
+      gl.checks.length ? h("div", { class: "gatelog" }, gl.checks.map(g => h("details", {}, h("summary", {}, tag(g.passed ? "passed" : "blocked", g.passed ? "good" : "warn"), " ", h("strong", {}, g.ticker || "?"), h("span", { class: "muted" }, " · " + fmtT(g.at) + " · rules v" + g.policy_version + (g.passed ? "" : " · " + (g.reasons || []).join("; ")))), checksTable(g.checks)))) : h("p", { class: "empty" }, "No story has reached the rule checks yet.")),
     card("Plain summary", ...o.summary.sentences.map(x => h("p", {}, x))));
 }
 
@@ -353,8 +453,8 @@ async function viewOwner() {
     h("div", { class: "tiles" }, tile("Account value", d.equity ? money(d.equity) : "—", d.pnl_pct != null ? pct(d.pnl_pct) + " since the start" : null, tone(d.pnl)), tile("Completed trades", `${d.round_trips.completed} / ${d.round_trips.target}`, `wins ${d.round_trips.wins}, losses ${d.round_trips.losses}`), tile("Open problems", d.open_incidents, d.open_incidents ? "see Status" : "none")));
 }
 
-const VIEWS = { overview: viewOverview, trades: viewTrades, trade: viewTrade, ideas: viewIdeas, rules: viewRules, inbox: viewInbox, sources: viewSources, status: viewStatus, verify: viewVerify, karthik: viewKarthik, costs: viewCosts, system: viewSystem, family: viewFamily, owner: viewOwner,
-  notfound: async () => h("div", { class: "stack" }, pageHead("Page not found", "That address does not exist."), nav("/", "← Overview")) };
+const VIEWS = { overview: viewOverview, news: viewNews, trades: viewTrades, trade: viewTrade, ideas: viewIdeas, rules: viewRules, inbox: viewInbox, sources: viewSources, status: viewStatus, verify: viewVerify, karthik: viewKarthik, costs: viewCosts, system: viewSystem, family: viewFamily, owner: viewOwner,
+  notfound: async () => h("div", { class: "stack" }, pageHead("Page not found", "There is nothing at this address. These pages exist:"), card(null, h("div", { class: "tags" }, [["/", "Overview"], ["/trades", "Trades"], ["/news", "News"], ["/ideas", "Ideas skipped"], ["/rules", "Rules"], ["/inbox", "Inbox"], ["/sources", "Sources"], ["/status", "Status"], ["/verify", "Verify"]].map(([h2, l]) => h("a", { class: "pill", href: h2, "data-go": "" }, l))))) };
 
 function loginForm() {
   const err = h("p", { class: "down", role: "alert" });
@@ -367,25 +467,37 @@ function loginForm() {
 
 /* ---------------------------------------------------------------- render */
 let renderToken = 0;
-async function render() {
+async function render(soft) {
   const token = ++renderToken, root = $("#app");
   const route = matchRoute(location.pathname); state.route = route;
   setPersona(location.pathname);
   if (!state.user) { try { state.user = await api("/api/me"); } catch (e) { state.user = null; } }
   if (token !== renderToken) return;
   if (!state.user) { root.replaceChildren(h("div", { class: "page" }, loginForm())); return; }
-  const page = h("div", { class: "page" }, h("div", { class: "glow" }), header(route), route.view === "overview" ? null : subPills(route), await viewBar(), h("main", { id: "main", tabindex: "-1" }, h("p", { class: "muted", style: "margin-top:26px" }, "Loading…")));
-  root.replaceChildren(page);
-  const main = $("#main", page);
+  let main = soft ? $("#main") : null;                                  // quiet refresh: keep the page and swap only the content
+  if (!main) {
+    const page = h("div", { class: "page" }, h("div", { class: "glow" }), header(route), route.view === "overview" ? null : subPills(route), await viewBar(), h("main", { id: "main", tabindex: "-1" }, h("p", { class: "muted", style: "margin-top:26px" }, "Loading…")));
+    if (token !== renderToken) return;
+    root.replaceChildren(page);
+    main = $("#main", page);
+  }
   try {
     const body = await VIEWS[route.view](route);
     if (token !== renderToken) return;
     main.replaceChildren(body);
   } catch (e) {
     if (token !== renderToken) return;
+    if (soft) return;                                                    // a failed quiet refresh leaves the last good page in place
     if (e.status === 401) { render(); return; }
     main.replaceChildren(h("div", { class: "stack", style: "margin-top:26px" }, card(null, h("p", {}, h("strong", { class: "down" }, e.status === 403 ? "This page is not part of the current view. " : "Could not load this page: "), e.status === 403 ? "Choose another view above, or go back to the overview." : e.message), nav("/", "← Overview"))));
   }
-  document.title = ({ overview: "Anchorline Capital — paper-trading pilot", trade: "Trade", family: "Family" }[route.view] || route.view[0].toUpperCase() + route.view.slice(1)) + (route.view === "overview" ? "" : " · Anchorline Capital");
+  document.title = ({ overview: "Anchorline Capital — paper-trading pilot", trade: "Trade", family: "Family", notfound: "Page not found" }[route.view] || route.view[0].toUpperCase() + route.view.slice(1)) + (route.view === "overview" ? "" : " · Anchorline Capital");
 }
 render();
+/* Asks for fresh figures once a minute while the tab is visible, and at once when the visitor comes back to it. Never flashes "Loading". */
+(function liveRefresh() {
+  const LIVE = new Set(["overview", "trades", "news", "karthik", "status", "ideas", "sources", "inbox", "owner", "family"]);
+  const go = () => { if (document.visibilityState === "visible" && navigator.onLine && !state.menuOpen && state.route && LIVE.has(state.route.view)) render(true); };
+  setInterval(go, 60000);
+  document.addEventListener("visibilitychange", go);
+})();

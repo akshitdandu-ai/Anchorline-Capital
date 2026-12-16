@@ -264,7 +264,7 @@ def benchmark_series(s: Session, snaps: list) -> dict | None:
             "note": "SPY is the price of an S&P 500 index fund, read from Alpaca market data. The line is scaled to start at the same value as the portfolio."}
 
 
-def landing(s: Session, now: datetime, pilot_start, pilot_end, policy_version: int | None, control: dict | None = None) -> dict:
+def landing(s: Session, now: datetime, pilot_start, pilot_end, policy_version: int | None, control: dict | None = None, policy=None) -> dict:
     """Everything the overview page shows. Missing data stays None; nothing is invented (the SPY comparison appears only where a real SPY price was recorded)."""
     from .models import Order
     p = portfolio(s, now)
@@ -290,6 +290,8 @@ def landing(s: Session, now: datetime, pilot_start, pilot_end, policy_version: i
             "cash_pct": str((D(p["cash"]) / D(p["equity"]) * 100).quantize(D("0.1"))) if p.get("available") and D(p["equity"]) else None,
             "largest_position_pct": largest, "open_incidents": [{"kind": i.kind, "severity": i.severity} for i in incidents],
             "series": [{"t": x.taken_at.isoformat(), "equity": str(x.equity)} for x in snaps[-600:]], "series_source": snaps[-1].source if snaps else None, "benchmark": bench,
+            "flow": flow_counts(s, now), "cash_floor_pct": str(getattr(policy, "cash_reserve_pct", "15")),
+            "next": next_steps(now, pilot_start, pilot_end, getattr(policy, "entry_delay_minutes_after_open", 10), getattr(policy, "entry_cutoff_minutes_before_close", 45)),
             "pilot": {"start": str(pilot_start), "end": str(pilot_end), "sessions": [d.isoformat() for d in sessions], "today": today.isoformat() if today else None,
                       "day_no": (sessions.index(today) + 1) if today in sessions else None, "days_total": len(sessions), "market_open": clock.market_is_open(now),
                       "now": clock.fmt_both(now)},
@@ -318,11 +320,15 @@ def trade_detail(s: Session, trade_id: str) -> dict | None:
 
 
 RULE_LABELS = [  # (field, label, suffix) shown on the Rules page; values come from the stored policy version, never typed here
-    ("max_position_pct", "Largest single stock", "% of portfolio"), ("max_open_positions", "Most positions at once", ""),
+    ("max_position_pct", "Largest single stock", "% of portfolio"), ("trim_above_pct", "A stock that grows past this is trimmed back", "% of portfolio"),
+    ("target_position_pct", "Largest new position", "% of portfolio"), ("max_open_positions", "Most positions at once", ""),
+    ("max_new_positions_per_day", "Most new positions in a day", ""),
     ("max_total_exposure_pct", "Most money invested at once", "%"), ("cash_reserve_pct", "Cash kept back", "% minimum"),
     ("max_holding_sessions", "Longest hold", "trading days (entry day counts as day 1)"), ("no_weekend_hold", "Never held over a weekend or holiday gap", ""),
     ("stop_loss_pct", "Sell to stop a loss at", "% below the buy"), ("take_profit_pct", "Sell for a gain at", "% above the buy"),
     ("daily_loss_halt_pct", "Stop new buys after a daily loss of", "%"), ("drawdown_halt_pct", "Stop new buys after a drawdown of", "%"),
+    ("min_price", "Lowest share price", "USD"), ("exclude_takeover_targets", "Skip companies that are being taken over", ""),
+    ("entry_delay_minutes_after_open", "No buying in the first", "minutes after the open"),
     ("min_score", "Smallest score that may be bought", ""), ("min_source_trust", "Smallest source trust that may be used", ""),
     ("news_max_age_premarket_hours", "Oldest news before the open", "hours"), ("news_max_age_intraday_hours", "Oldest news during the session", "hours"),
     ("max_spread_bps", "Widest bid-ask spread", "basis points"), ("min_avg_dollar_volume", "Smallest average daily trading value", "USD"),
@@ -354,4 +360,78 @@ def inbox_public(s: Session, limit: int = 60) -> list[dict]:
                         "note": (e.outcome or {}).get("reason") if isinstance(e.outcome, dict) else None, "auth": e.auth_result})
         if len(out) >= limit:
             break
+    return out
+
+
+
+# ------------------------------------------------------------------ news board, today's flow, countdown, stored rule checks
+def news_board(s: Session, limit: int = 120) -> dict:
+    """What the system has read, how it rated each story and what it did about it. Newest first; every item keeps its original link."""
+    evs = s.scalars(select(NewsEvent).order_by(NewsEvent.first_seen_at.desc()).limit(limit)).all()
+    ids = [e.id for e in evs]
+    opps = {o.event_id: o for o in s.scalars(select(Opportunity).where(Opportunity.event_id.in_(ids)).order_by(Opportunity.created_at))} if ids else {}
+    trades = {t.event_id: t for t in s.scalars(select(Trade).where(Trade.event_id.in_(ids), Trade.state != "rejected"))} if ids else {}
+    names = {x.id: x.name for x in s.scalars(select(NewsSource))}
+    cards = []
+    for e in evs:
+        o, t = opps.get(e.id), trades.get(e.id)
+        if t is not None:
+            outcome, why = "traded", [f"Position {t.ticker}: {t.state}"]
+        elif o is not None:
+            outcome, why = ("stopped" if o.decision == "BUY" else "skipped"), list(o.reasons or [])[:3]
+        elif e.status == "rejected":
+            outcome, why = "refused", [e.reject_reason or "refused by a source check"]
+        elif e.status == "prefiltered_out":
+            outcome, why = "skipped", ["Not material enough to send to the analyst."]
+        elif e.status == "duplicate":
+            outcome, why = "duplicate", ["Same story as another item."]
+        else:
+            outcome, why = "waiting", []
+        cards.append({"id": e.id, "headline": e.headline, "url": e.canonical_url, "source": names.get(e.source_id, e.source_id), "kind": e.kind, "ticker": e.ticker,
+                      "published_at": e.published_at.isoformat() if e.published_at else None, "read_at": e.first_seen_at.isoformat() if e.first_seen_at else None,
+                      "outcome": outcome, "why": why, "score": _s(o.score) if o else None, "trade_id": t.id if t else None})
+    counts: dict[str, int] = {}
+    for c in cards:
+        counts[c["outcome"]] = counts.get(c["outcome"], 0) + 1
+    return {"cards": cards, "counts": counts}
+
+
+def flow_counts(s: Session, now: datetime) -> dict:
+    """Counts since midnight New York time, from the database; nothing estimated."""
+    from .models import EventAnalysis, Order, AuditEvent
+    ny = clock.to_ny(now)
+    since = ny.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(clock.UTC)
+    one = lambda q: s.scalar(q) or 0      # noqa: E731
+    read = one(select(func.count()).select_from(NewsEvent).where(NewsEvent.first_seen_at >= since))
+    analysed = one(select(func.count()).select_from(EventAnalysis).where(EventAnalysis.created_at >= since))
+    scored = one(select(func.count()).select_from(Opportunity).where(Opportunity.created_at >= since))
+    gates = [a.detail for a in s.scalars(select(AuditEvent).where(AuditEvent.kind == "gate_checked", AuditEvent.at >= since))]
+    orders = one(select(func.count()).select_from(Order).where(Order.created_at >= since, Order.side == "buy", Order.status != "rejected"))
+    return {"since": since.isoformat(), "read": read, "analysed": analysed, "scored": scored, "checked": len(gates),
+            "passed": sum(1 for g in gates if g.get("passed")), "orders": orders}
+
+
+def next_steps(now: datetime, pilot_start, pilot_end, entry_delay_min: int = 10, entry_cutoff_min: int = 45) -> dict | None:
+    """The coming steps of the current or next pilot trading day, so the page can count down to them."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    for d in clock.pilot_sessions(pilot_start, pilot_end):
+        o, c = clock.session_open_close(d)
+        report = datetime(d.year, d.month, d.day, 8, 45, tzinfo=ZoneInfo("America/New_York")).astimezone(clock.UTC)
+        eod = c + timedelta(minutes=5)
+        if now <= eod:
+            steps = [("Morning report to Karthik", report), ("Market opens", o), ("New buys allowed", o + timedelta(minutes=entry_delay_min)),
+                     ("Last new buys", c - timedelta(minutes=entry_cutoff_min)), ("Market closes", c), ("End-of-day report", eod)]
+            return {"session": d.isoformat(), "now": now.isoformat(), "steps": [{"label": l, "at": a.isoformat()} for l, a in steps]}
+    return None
+
+
+def gate_log(s: Session, limit: int = 12) -> list[dict]:
+    """Recent rule-check results exactly as stored at decision time (passed or not)."""
+    from .models import AuditEvent
+    out = []
+    for a in s.scalars(select(AuditEvent).where(AuditEvent.kind == "gate_checked").order_by(AuditEvent.at.desc()).limit(limit)):
+        d = a.detail or {}
+        out.append({"at": a.at.isoformat(), "ticker": d.get("ticker"), "passed": bool(d.get("passed")), "reasons": d.get("reasons", []),
+                    "checks": d.get("checks", []), "policy_version": d.get("policy_version")})
     return out

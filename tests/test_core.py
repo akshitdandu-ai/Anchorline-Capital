@@ -282,7 +282,7 @@ def test_trust_weighted_sizing_base_x_conviction_x_trust():
     assert low.notional < neutral.notional < high.notional                      # trust moves the size
     assert weak.notional < neutral.notional                                    # so does conviction
     assert high.notional <= D(8000)                                            # the 8% entry target (and 10% hard cap) still bind
-    assert Policy().cash_reserve_pct == D(15) and Policy().max_open_positions == 14 and Policy().min_source_trust == D("0.35")
+    assert Policy().cash_reserve_pct == D(15) and Policy().max_open_positions == 10 and Policy().min_source_trust == D("0.35")
 
 
 def test_alpaca_timestamps_keep_their_offset():

@@ -15,3 +15,7 @@ Broker unavailable/unreconciled, clock skew > 120 s, unknown policy, unexplained
 
 ## Known limits
 Scoring weights, thresholds and the learning prior are judgement, not fitted to data. The dashboard chart compares the account with SPY (S&P 500 fund) for display only; trade scoring and learning do not use it, so benchmark-adjusted outcomes remain unavailable. 20 round trips is unlikely given missed sessions (see below).
+
+
+## Twelve stored checks and aligned limits (16 Dec 2026)
+1 trading on and in the pilot; 2 market open, outside the first 10 and last 45 minutes; 3 fresh linked story not used before and not a takeover target; 4 tradable, liquid, price at least $5, not held, not blocked; 5 size within the limit; 6 cash above the floor after the buy; 7 under 10 open and 8 new positions a day; 8 no loss halt in force; 9 score at least 0.60 and source trust at least 0.35; 10 price gap within 6%; 11 exit date, stop and target set; 12 rules version stored. Limits not in this list (sector cap 25%, total exposure 85%, drawdown halt 5%, spread, quote freshness) are enforced by the same gate. These are judgement values, not fitted to data.

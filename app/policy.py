@@ -29,7 +29,9 @@ class Policy(BaseModel):
     max_position_pct: Decimal = Decimal("10")
     target_position_pct: Decimal = Decimal("8")
     cash_reserve_pct: Decimal = Decimal("15")      # reference build: 15% cash floor (stricter than the brief; hard minimum stays 1%)
-    max_open_positions: int = 14
+    max_open_positions: int = 10                    # reference build: 10 at once (spreads the risk)
+    max_new_positions_per_day: int = 8              # reference build: leaves cash for later days
+    trim_above_pct: Decimal = Decimal("9.5")        # reference build: a position that grows past 9.5% is trimmed back to target (hard cap stays 10%)
     max_total_exposure_pct: Decimal = Decimal("85")
     base_position_pct: Decimal = Decimal("5.5")     # size = base x (0.5 + conviction) x (0.5 + source trust), capped by target/max
     min_source_trust: Decimal = Decimal("0.35")     # a source that keeps being wrong (after >=3 observations) cannot cause a trade
@@ -47,7 +49,7 @@ class Policy(BaseModel):
     liquidation_start_minutes_before_close: int = 60
     market_exit_minutes_before_close: int = 15
     entry_cutoff_minutes_before_close: int = 45
-    entry_delay_minutes_after_open: int = 5
+    entry_delay_minutes_after_open: int = 10        # reference build: no entries in the first 10 minutes
     entry_order_ttl_minutes: int = 10               # cancel unfilled entry orders after this long
     exit_order_ttl_minutes: int = 3                 # re-price unfilled exit orders after this long
     # signal quality
@@ -58,6 +60,8 @@ class Policy(BaseModel):
     news_max_age_intraday_hours: int = 2     # ...or this during market hours
     max_gap_pct: Decimal = Decimal("6")
     max_spread_bps: Decimal = Decimal("40")
+    min_price: Decimal = Decimal("5")              # reference build: no stocks under $5 (hard to sell quickly)
+    exclude_takeover_targets: bool = True           # reference build: a target's price jumps at once, so little is left to gain
     min_avg_dollar_volume: Decimal = Decimal("1000000")   # measured on the configured data feed; IEX covers only a few % of consolidated volume (raise to ~20M on SIP)
     stale_quote_seconds: int = 30
     # scope
@@ -99,6 +103,12 @@ def validate_bounds(p: Policy) -> list[str]:
         e.append(f"cash_reserve_pct must be in [{HARD_MIN_CASH_RESERVE_PCT}, {HARD_MAX_CASH_RESERVE_PCT}]")
     if not (1 <= p.max_open_positions <= 20):
         e.append("max_open_positions must be 1..20")
+    if not (1 <= p.max_new_positions_per_day <= 20):
+        e.append("max_new_positions_per_day must be 1..20")
+    if not (Decimal("0") < p.trim_above_pct <= HARD_MAX_POSITION_PCT):
+        e.append(f"trim_above_pct must be in (0, {HARD_MAX_POSITION_PCT}]")
+    if p.min_price < 0:
+        e.append("min_price must be >= 0")
     if not (1 <= p.max_holding_sessions <= HARD_MAX_HOLDING_SESSIONS):
         e.append(f"max_holding_sessions must be 1..{HARD_MAX_HOLDING_SESSIONS}")
     if not (Decimal("0") < p.max_total_exposure_pct <= Decimal("100") - p.cash_reserve_pct):
@@ -142,13 +152,14 @@ AMENDABLE_FIELDS = {
     "max_total_exposure_pct", "sector_cap_pct", "daily_loss_halt_pct", "drawdown_halt_pct",
     "stop_loss_pct", "take_profit_pct", "max_holding_sessions", "min_score", "min_source_multiplier",
     "blocked_tickers", "excluded_sectors", "allowed_sources", "pilot_start", "pilot_end",
-    "entry_cutoff_minutes_before_close",
+    "entry_cutoff_minutes_before_close", "max_new_positions_per_day", "trim_above_pct", "min_price", "exclude_takeover_targets",
 }
 
 
-def apply_changes(current: Policy, changes: dict[str, Any]) -> tuple[Policy | None, list[str]]:
-    """Return (new_policy, errors). Never raises; refuses non-allowlisted fields and invalid values."""
-    bad = [k for k in changes if k not in AMENDABLE_FIELDS]
+def apply_changes(current: Policy, changes: dict[str, Any], *, operator: bool = False) -> tuple[Policy | None, list[str]]:
+    """Return (new_policy, errors). Never raises; refuses non-allowlisted fields and invalid values.
+    operator=True (operator configuration, never an email) may also set the few non-email fields, but is validated exactly the same."""
+    bad = [k for k in changes if k not in AMENDABLE_FIELDS and not (operator and k in Policy.model_fields)]
     if bad:
         return None, [f"field not amendable: {k}" for k in bad]
     data = current.model_dump()

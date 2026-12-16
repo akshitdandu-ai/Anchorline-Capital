@@ -149,3 +149,44 @@ button, input, select { font: inherit; color: inherit; }
 .legend b{color:#e8f1ec;font-weight:600;margin-right:14px}
 .legend .sw{display:inline-block;width:18px;height:0;border-top:2px solid #1fc46b;vertical-align:middle;margin:0 6px 0 0}
 .legend .sw.spy{border-top:2px dashed #c9d1cc}
+
+/* ---- extra widgets: candles (decoration), headline ticker, countdown, flow, cash bar, pips, rule checks, news list, fingerprint */
+.hero > h1, .hero > p, .hero > .actions { position: relative; z-index: 1; }
+.candles { position: absolute; inset: 0 0 auto 0; width: 100%; height: 100%; opacity: .13; z-index: 0; pointer-events: none; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 45%, transparent 35%, #000 85%); mask-image: radial-gradient(ellipse 70% 80% at 50% 45%, transparent 35%, #000 85%); }
+.mq { position: relative; display: flex; align-items: center; gap: 10px; margin: 0 0 22px; border-block: 1px solid var(--hair); background: rgba(5, 14, 9, .7); }
+.mq-window { flex: 1; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+.mq-track { display: flex; width: max-content; animation: mq var(--mq-time, 60s) linear infinite; }
+.mq:hover .mq-track, .mq:focus-within .mq-track, .mq.off .mq-track { animation-play-state: paused; }
+.mq-set { display: flex; flex: none; gap: 34px; padding: 10px 17px; white-space: nowrap; }
+.mq-item { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; } .mq-item small { color: var(--muted); }
+.mq-btn { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-right: 8px; border-radius: 50%; border: 1px solid var(--hair); background: rgba(8, 22, 15, .8); cursor: pointer; }
+.mq-btn:hover { border-color: var(--line); }
+@keyframes mq { to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .mq-track { animation: none; } .mq-window { overflow-x: auto; } .mq-set[aria-hidden] { display: none; } }
+.extras { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; } .extras .wide { grid-column: 1 / -1; } @media (max-width: 700px) { .extras { grid-template-columns: 1fr; } }
+.extras .card { background: rgba(11, 29, 19, .72); border-color: var(--hair); padding: 14px 16px; margin: 0; } .extras .card h2 { font-size: 14px; font-weight: 500; margin-bottom: 8px; }
+.next { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; color: var(--soft); }
+.cd { font: 700 26px/1 var(--head); color: #fff; letter-spacing: .02em; }
+.steps { display: grid; gap: 2px; } .steps li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 8px; border-radius: 8px; color: var(--muted); font-size: 13px; }
+.steps li small { color: inherit; opacity: .8; } .steps li.done { text-decoration: line-through; opacity: .55; } .steps li.next { background: rgba(23, 190, 98, .16); color: #fff; }
+.flow { display: flex; align-items: stretch; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+.fstep { flex: 1 1 90px; min-width: 84px; display: grid; gap: 2px; padding: 8px 6px; text-align: center; border-radius: 10px; background: rgba(23, 190, 98, .07); }
+.fstep strong { font: 700 24px/1.1 var(--head); } .fstep span { font-size: 12.5px; color: var(--soft); } .fstep small { font-size: 11px; color: var(--muted); }
+.flowarrow { flex: none; width: 30px; align-self: center; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.flowarrow .rail { opacity: .25; } .flowarrow .dash { stroke-dasharray: 4 6; animation: fl 1.2s linear infinite; } .flowarrow .head { stroke-linejoin: round; }
+@keyframes fl { to { stroke-dashoffset: -20; } } @media (prefers-reduced-motion: reduce) { .flowarrow .dash { animation: none; } }
+@media (max-width: 640px) { .flowarrow { transform: rotate(90deg); width: 24px; flex-basis: 100%; margin: -2px auto; } }
+.bar { position: relative; height: 12px; border-radius: 99px; background: rgba(255, 255, 255, .07); overflow: visible; }
+.bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #12894a, #1fc46b); transition: width .6s; }
+.bar .floor { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--amber); border-radius: 2px; }
+.pips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; } .pips i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .22); }
+.pips i.full { background: var(--accent); border-color: var(--accent); } .pips i.half { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); border-color: var(--accent); }
+.checks td, .checks th { vertical-align: top; } .checks td:first-child { width: 28px; }
+.ck { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 13px; font-weight: 600; }
+.ck.ok { background: rgba(23, 190, 98, .22); color: #7be0a4; } .ck.no { background: rgba(240, 59, 42, .22); color: #ff8a7d; } .ck.na { background: rgba(255, 255, 255, .08); color: var(--muted); }
+.gatelog { display: grid; gap: 6px; } .gatelog details { border: 1px solid var(--hair); border-radius: 10px; padding: 8px 12px; background: rgba(8, 22, 15, .5); }
+.gatelog summary { cursor: pointer; list-style: none; } .gatelog summary::-webkit-details-marker { display: none; } .gatelog details[open] summary { margin-bottom: 10px; }
+.newslist { display: grid; gap: 10px; } .newsrow { padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--hair); background: var(--card); }
+.newsrow .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: var(--soft); } .newsrow h3 { margin: 8px 0 4px; font: 500 16px/1.4 var(--body); } .newsrow > a { display: inline-block; margin-top: 6px; color: var(--tint); }
+.hashcheck { margin-top: 12px; } .hashcheck .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .hashcheck .btn { height: 36px; padding: 0 16px; font-size: 14px; }
+.hashcheck p { margin-top: 8px; font-size: 12.5px; }

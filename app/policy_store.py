@@ -38,15 +38,17 @@ def sync_operator_defaults(s: Session, now: datetime) -> PolicyVersion | None:
     """One-time, versioned alignment of a STILL-BASELINE policy (never touched by an authenticated email) to the code's current
     operator defaults (pilot window, holding rule). Never overrides an email-made change."""
     row = latest_row(s)
-    if row is None or row.source != "baseline":
+    if row is None or row.source not in ("baseline", "operator_config"):
         return None
     want = {"pilot_start": PILOT_WINDOW[0], "pilot_end": PILOT_WINDOW[1], "max_holding_sessions": 2,
-            "cash_reserve_pct": Decimal("15"), "max_open_positions": 14, "max_total_exposure_pct": Decimal("85")}
+            "cash_reserve_pct": Decimal("15"), "max_open_positions": 10, "max_total_exposure_pct": Decimal("85"),
+            "entry_delay_minutes_after_open": 10, "max_new_positions_per_day": 8, "trim_above_pct": Decimal("9.5"),
+            "min_price": Decimal("5"), "exclude_takeover_targets": True}
     have = Policy(**row.values)
     changes = {k: v for k, v in want.items() if getattr(have, k) != v}
     if not changes:
         return None
-    pv, errs = apply_policy_change(s, changes, source="operator_config", now=now)
+    pv, errs = apply_policy_change(s, changes, source="operator_config", now=now, operator=True)
     return pv
 
 
@@ -59,12 +61,12 @@ def current_policy(s: Session) -> tuple[Policy, int]:
 
 
 def apply_policy_change(s: Session, changes: dict[str, Any], *, source: str, now: datetime, email_id: str | None = None,
-                        sender: str | None = None, received_at: datetime | None = None) -> tuple[PolicyVersion | None, list[str]]:
+                        sender: str | None = None, received_at: datetime | None = None, operator: bool = False) -> tuple[PolicyVersion | None, list[str]]:
     row = latest_row(s)
     if row is None:
         raise LookupError("no baseline policy")
     cur = Policy(**row.values)
-    new, errs = apply_changes(cur, changes)
+    new, errs = apply_changes(cur, changes, operator=operator)
     if errs or new is None:
         return None, errs
     vals = policy_to_json(new)

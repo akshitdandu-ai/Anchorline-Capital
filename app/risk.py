@@ -127,7 +127,8 @@ def size_buy(state: PortfolioState, policy: Policy, ticker: str, sector: str | N
 def entry_gate(state: PortfolioState, policy: Policy, ticker: str, sector: str | None, *, has_active_lifecycle: bool,
                event_already_traded: bool, minutes_since_open: float | None, minutes_to_close: float | None,
                session_in_pilot: bool, quote_age_s: float | None, spread_bps: Decimal | None,
-               gap_pct: Decimal | None, avg_dollar_volume: Decimal | None, tradable: bool) -> list[str]:
+               gap_pct: Decimal | None, avg_dollar_volume: Decimal | None, tradable: bool,
+               price: Decimal | None = None, new_today: int = 0, takeover_target: bool = False) -> list[str]:
     r = halt_reasons(state, policy)
     t = ticker.upper()
     if not session_in_pilot:
@@ -151,6 +152,12 @@ def entry_gate(state: PortfolioState, policy: Policy, ticker: str, sector: str |
         r.append("event already traded")
     if state.active_lifecycles >= policy.max_open_positions:
         r.append("max open positions reached")
+    if new_today >= policy.max_new_positions_per_day:
+        r.append("max new positions for today reached")
+    if price is not None and price < policy.min_price:
+        r.append(f"share price below the {policy.min_price} minimum")
+    if takeover_target and policy.exclude_takeover_targets:
+        r.append("takeover target: the price has already jumped, little is left to gain")
     if quote_age_s is None or quote_age_s > policy.stale_quote_seconds:
         r.append("stale or missing quote")
     if spread_bps is None or spread_bps > policy.max_spread_bps:
@@ -163,13 +170,97 @@ def entry_gate(state: PortfolioState, policy: Policy, ticker: str, sector: str |
 
 
 def corrective_sell_qty(position_qty: Decimal, price: Decimal, state: PortfolioState, policy: Policy) -> Decimal:
-    """If position value exceeds the hard cap (price drift / policy cut), shares to sell to return to target."""
+    """If a position has grown past the trim line (9.5% by default; the hard cap is 10%) or past a lowered cap, shares to sell to return to target."""
     if price <= 0 or state.equity <= 0:
         return ZERO
     value = position_qty * price
-    cap_v = effective_cap_pct(policy) * state.equity / PCT
+    cap_v = min(policy.trim_above_pct, effective_cap_pct(policy)) * state.equity / PCT
     if value <= cap_v:
         return ZERO
     target_v = min(policy.target_position_pct, effective_cap_pct(policy)) * state.equity / PCT
     excess = value - target_v
     return min(position_qty, floor_qty(excess / price) + (Decimal(1) if (excess % price) > 0 else ZERO))
+
+
+# ---------------------------------------------------------------- the twelve checks (stored with every attempt, passed or not)
+TAKEOVER_PATTERNS = (
+    r"\b(to be|agrees? to be|agreed to be|will be) (acquired|bought|purchased|taken private)\b", r"\bacquired by\b", r"\bto be taken private\b",
+    r"\bgo(ing)? private\b", r"\b(receives?|received|accepts?|accepted) (a |an )?(takeover|buyout|acquisition) (offer|proposal|bid)\b",
+    r"\bagrees? to (a )?(buyout|takeover)\b", r"\btender offer for (all|the)\b.*\b(shares|common stock) of (the company|[A-Z])",
+)
+
+
+def looks_like_takeover_target(category: str | None, text: str, company: str | None = None) -> bool:
+    """Deterministic: an M&A story whose wording says THIS company is being bought. Code decides, not the model.
+    Two readings count: the target's own wording ("agrees to be acquired"), or someone else buying the named company ("X to acquire <company>")."""
+    import re
+    if (category or "") != "m_and_a":
+        return False
+    low = (text or "").lower()
+    if any(re.search(p, low) for p in TAKEOVER_PATTERNS):
+        return True
+    words = [w for w in re.findall(r"[a-z0-9&]+", (company or "").lower()) if len(w) >= 3 and w not in ("inc", "corp", "the", "ltd", "plc", "company", "holdings", "group")]
+    if words:
+        return bool(re.search(r"\b(to acquire|acquires|will acquire|agreed to acquire|to buy|buys|to purchase|offer for|bid for|takeover of)\b[^.]{0,40}\b" + re.escape(words[0]) + r"\b", low))
+    return False
+
+
+CHECK_NAMES = {1: "Trading is on and today is in the pilot", 2: "The market is open and outside the first and last minutes",
+               3: "A fresh story, linked, not used before", 4: "The stock can be traded, is liquid, is not already held and is not blocked",
+               5: "The size is within the limit", 6: "Enough cash is left", 7: "There is room for another position",
+               8: "The portfolio has not lost too much", 9: "Conviction and source trust are high enough", 10: "The price has not already jumped",
+               11: "An exit within the holding limit, a stop and a target are set", 12: "The rule version is recorded"}
+
+
+def gate_checks(*, policy: Policy, policy_version: int | None, state: PortfolioState, reasons: list[str], session: str | None, in_pilot: bool,
+                minutes_since_open: float | None, minutes_to_close: float | None, tradable: bool, adv: Decimal | None, spread_bps: Decimal | None,
+                quote_age_s: float | None, gap_pct: Decimal | None, price: Decimal | None, has_link: bool, score: Decimal | None, trust: Decimal | None,
+                new_today: int, decision: "SizeDecision | None", exit_deadline: str | None, slippage_bps: Decimal) -> list[dict]:
+    """The twelve checks as stored evidence: what was found, what was needed, and whether it passed (None = not reached because an earlier
+    check had already stopped the trade). Pure: derived from the same inputs and reasons the gate used; it never approves anything itself."""
+    def has(*frags: str) -> bool:
+        return any(any(f in x for f in frags) for x in reasons)
+    fmt = lambda v, nd=2: "unknown" if v is None else format(Decimal(v).quantize(Decimal(10) ** -nd), "f")      # noqa: E731
+    cap = effective_cap_pct(policy)
+    gate_stopped = bool(reasons)
+    out: list[dict] = []
+
+    def add(n, passed, found, needed):
+        out.append({"n": n, "name": CHECK_NAMES[n], "passed": passed, "found": found, "needed": needed})
+
+    add(1, in_pilot and not has("outside pilot window"), f"session {session or 'none'}", f"inside {policy.pilot_start} to {policy.pilot_end}")
+    add(2, not has("market closed", "post-open settling", "entry cutoff"),
+        "market closed" if minutes_since_open is None else f"{fmt(minutes_since_open, 0)} min after the open, {fmt(minutes_to_close, 0)} min before the close",
+        f"at least {policy.entry_delay_minutes_after_open} min after the open and more than {policy.entry_cutoff_minutes_before_close} min before the close")
+    add(3, has_link and not has("event already traded", "takeover target"),
+        ("link saved" if has_link else "no link") + ("; already traded" if has("event already traded") else "; not used before") + ("; takeover target" if has("takeover target") else ""),
+        "a saved link, a story not used before, and not a takeover target")
+    add(4, not has("not tradable", "blocked by policy", "excluded by policy", "active lifecycle", "insufficient liquidity", "stale or missing quote", "spread too wide", "share price below"),
+        f"tradable {'yes' if tradable else 'no'}, price {fmt(price)}, spread {fmt(spread_bps, 1)} bp, quote age {fmt(quote_age_s, 0)} s, average daily value {fmt(adv, 0)}",
+        f"tradable, price at least {policy.min_price}, spread at most {policy.max_spread_bps} bp, quote under {policy.stale_quote_seconds} s old, daily value at least {fmt(policy.min_avg_dollar_volume, 0)}, not held, not blocked")
+    if decision is not None and decision.approved:
+        pct = decision.notional / state.equity * PCT if state.equity else ZERO
+        add(5, pct <= cap, f"{fmt(pct)}% of the portfolio", f"at most {cap}% (target {policy.target_position_pct}%)")
+        left = state.cash - state.reserved_buys - decision.notional * (Decimal(1) + slippage_bps / Decimal(10000))
+        floor = state.equity * max(policy.cash_reserve_pct, HARD_MIN_CASH_RESERVE_PCT) / PCT
+        add(6, left >= floor, f"${fmt(left, 0)} left after the buy", f"at least ${fmt(floor, 0)} ({policy.cash_reserve_pct}% of the portfolio)")
+    elif decision is not None:
+        add(5, False, "; ".join(decision.reasons) or "no positive size", f"a size within {cap}%")
+        add(6, None if not has("cash reserve") else False, "not reached" if not has("cash reserve") else "cash reserve threatened", "cash kept above the floor")
+    else:
+        add(5, None, "not reached" if gate_stopped else "not evaluated", f"at most {cap}%")
+        add(6, False if has("cash reserve") else None, "cash reserve threatened" if has("cash reserve") else "not reached", f"cash above {policy.cash_reserve_pct}% of the portfolio")
+    add(7, not has("max open positions", "max new positions"), f"{state.active_lifecycles} open, {new_today} opened today",
+        f"under {policy.max_open_positions} open and {policy.max_new_positions_per_day} new a day")
+    add(8, not has("daily loss", "drawdown", "negative cash", "non-positive equity"), "no loss halt in force" if not has("daily loss", "drawdown") else next(x for x in reasons if "daily loss" in x or "drawdown" in x),
+        f"loss under {policy.daily_loss_halt_pct}% for the day and {policy.drawdown_halt_pct}% from the peak")
+    add(9, (score is None or score >= policy.min_score) and (trust is None or trust >= policy.min_source_trust),
+        f"score {fmt(score)}, source trust {fmt(trust)}", f"score at least {policy.min_score}, source trust at least {policy.min_source_trust}")
+    add(10, not has("price gap too large"), f"{fmt(gap_pct)}% from the previous close", f"within {policy.max_gap_pct}%")
+    if decision is not None and decision.approved:
+        add(11, bool(exit_deadline), f"sell by the close of {exit_deadline}, stop {policy.stop_loss_pct}% below, target {policy.take_profit_pct}% above",
+            f"exit within {policy.max_holding_sessions} trading days, a stop and a target")
+    else:
+        add(11, None, "not reached", "an exit date, a stop and a target")
+    add(12, policy_version is not None, f"rules version {policy_version}", "the version in force is stored with the trade")
+    return out

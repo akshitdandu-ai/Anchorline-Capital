@@ -21,7 +21,7 @@ from .broker.base import (ACTIVE_STATUSES, Broker, BrokerError, BrokerTimeout, B
 from .models import AuditEvent, BenchmarkPoint, Fill, Order, RiskIncident, Snapshot, Trade, TradeRationale, audit
 from .money import ZERO, q2
 from .policy import Policy
-from .risk import PortfolioState, corrective_sell_qty, effective_cap_pct, entry_gate, size_buy
+from .risk import PortfolioState, corrective_sell_qty, effective_cap_pct, entry_gate, gate_checks, size_buy
 
 log = logging.getLogger("anchorline.exec")
 PENDING_ENTRY_STATES = ("reserved", "submitted", "acknowledged", "partially_filled", "unknown")
@@ -42,6 +42,7 @@ class Candidate:
     source_reliability: dict
     conviction: Decimal | None = None   # analyst confidence 0..1 (for trust-weighted sizing)
     trust: Decimal | None = None        # source trust 0..1 (Beta mean)
+    takeover_target: bool = False       # an M&A story saying THIS company is being bought (rule: no entry)
 
 
 @dataclass
@@ -168,15 +169,35 @@ class Executor:
         has_active = s.scalars(select(Trade.id).where(Trade.ticker == t, Trade.state.in_(ACTIVE_TRADE_STATES))).first() is not None
         event_traded = s.scalars(select(Trade.id).where(Trade.event_id == c.event_id,
                                                         Trade.state.notin_(("rejected", "failed", "canceled")))).first() is not None
+        new_today = len(s.scalars(select(Trade.id).where(Trade.entry_session == (sess.isoformat() if sess else ""),
+                                                        Trade.state.notin_(("rejected", "failed", "canceled")))).all())
+        price = quote.ask if quote.ask and quote.ask > 0 else quote.mid
         reasons = entry_gate(state, policy, t, c.sector, has_active_lifecycle=has_active, event_already_traded=event_traded,
                              minutes_since_open=clock.minutes_since_open(now), minutes_to_close=clock.minutes_to_close(now),
                              session_in_pilot=in_pilot, quote_age_s=age, spread_bps=quote.spread_bps, gap_pct=gap,
-                             avg_dollar_volume=adv, tradable=bool(asset and asset.tradable and asset.status == "active"))
+                             avg_dollar_volume=adv, tradable=bool(asset and asset.tradable and asset.status == "active"),
+                             price=price, new_today=new_today, takeover_target=c.takeover_target)
+        deadline = (clock.exit_deadline_session(sess, policy.max_holding_sessions, policy.pilot_end, policy.no_weekend_hold).isoformat() if sess else None)
+
+        def checks(decision=None):
+            try:
+                return gate_checks(policy=policy, policy_version=policy_version, state=state, reasons=reasons, session=sess.isoformat() if sess else None, in_pilot=in_pilot,
+                                   minutes_since_open=clock.minutes_since_open(now), minutes_to_close=clock.minutes_to_close(now),
+                                   tradable=bool(asset and asset.tradable and asset.status == "active"), adv=adv, spread_bps=quote.spread_bps, quote_age_s=age,
+                                   gap_pct=gap, price=price, has_link=bool(c.source_url), score=c.score, trust=c.trust, new_today=new_today, decision=decision,
+                                   exit_deadline=deadline, slippage_bps=policy.slippage_buffer_bps)
+            except Exception as ex:      # noqa: BLE001 - the evidence report must never be able to block or break a trade decision
+                log.warning("gate check report failed: %s", type(ex).__name__)
+                return []
+
         if reasons:
+            audit(s, "gate_checked", {"ticker": t, "event_id": c.event_id, "passed": False, "reasons": reasons, "checks": checks(), "policy_version": policy_version})
             return None, reasons
         slip = policy.slippage_buffer_bps / Decimal(10000)
         limit = q2(quote.ask * (Decimal(1) + slip))
         decision = size_buy(state, policy, t, c.sector, limit, c.score, conviction=c.conviction, trust=c.trust)
+        gate_report = checks(decision)
+        audit(s, "gate_checked", {"ticker": t, "event_id": c.event_id, "passed": bool(decision.approved), "reasons": decision.reasons, "checks": gate_report, "policy_version": policy_version})
         if not decision.approved:
             return None, decision.reasons
 
@@ -190,7 +211,7 @@ class Executor:
                   "position_value": str(q2(decision.notional)), "pct_of_equity": str(q2(decision.notional / state.equity * PCT)),
                   "expected_upside_pct": str(policy.take_profit_pct), "expected_downside_pct": str(policy.stop_loss_pct),
                   "max_loss_at_stop_usd": str(q2(decision.notional * policy.stop_loss_pct / PCT)), "risk_budget": decision.budget}
-        s.add(TradeRationale(trade_id=trade.id, kind="entry", content={**c.rationale, "sizing": sizing},
+        s.add(TradeRationale(trade_id=trade.id, kind="entry", content={**c.rationale, "sizing": sizing, "gate_checks": gate_report},
                              text=f"{c.rationale_text} | Size: {decision.qty} sh @ limit {limit} (~{sizing['pct_of_equity']}% of equity).",
                              source_url=c.source_url, source_reliability=c.source_reliability))
         audit(s, "trade_reserved", {"ticker": t, "qty": str(decision.qty), "limit": str(limit), "budget": decision.budget,

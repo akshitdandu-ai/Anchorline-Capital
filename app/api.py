@@ -140,12 +140,13 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
     def landing(u: User = Depends(auth.current_user)):
         from .policy_store import current_policy
         with db.session_scope() as s:
+            pol = None
             try:
                 pol, ver = current_policy(s)
                 start, end = pol.pilot_start, pol.pilot_end
             except LookupError:
                 ver, start, end = None, st.pilot_start, st.pilot_end
-            return queries.landing(s, clock.utcnow(), start, end, ver, service.control_state(s))
+            return queries.landing(s, clock.utcnow(), start, end, ver, service.control_state(s), policy=pol)
 
     @app.get("/api/trades")
     def trades(u: User = Depends(auth.current_user)):
@@ -164,6 +165,16 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
     def decisions(u: User = Depends(auth.current_user)):
         with db.session_scope() as s:
             return {"decisions": queries.decisions(s, 300), "rejected_news": queries.rejected_news_summary(s, datetime(2026, 1, 1, tzinfo=clock.UTC))}
+
+    @app.get("/api/news")
+    def news(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return queries.news_board(s, 120)
+
+    @app.get("/api/gate-checks")
+    def gate_checks_log(u: User = Depends(auth.current_user)):
+        with db.session_scope() as s:
+            return {"checks": queries.gate_log(s, 15)}
 
     @app.get("/api/sources")
     def sources(u: User = Depends(auth.current_user)):
@@ -289,7 +300,14 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
             return FileResponse(WEB / "index.html")
 
         # One address per person (open-access mode picks the matching view; with sign-in these just open the app and the account's own role decides).
-        for _p in ("/karthik", "/owner", "/family", "/family/{slug}", "/trades", "/trades/{slug}", "/ideas", "/rules", "/inbox", "/sources",
+        for _p in ("/karthik", "/owner", "/family", "/family/{slug}", "/trades", "/trades/{slug}", "/news", "/ideas", "/rules", "/inbox", "/sources",
                    "/status", "/verify", "/costs", "/system"):
             app.add_api_route(_p, lambda slug="": FileResponse(WEB / "index.html"), methods=["GET"], include_in_schema=False)
+
+        # Anything else a person might type: show the friendly "not found" page (status 404). Registered last so no real route is shadowed.
+        @app.get("/{path:path}", include_in_schema=False)
+        def not_found_page(path: str):
+            if path.split("/")[0] in ("api", "static", "internal", "readyz", "healthz", "docs", "openapi.json"):
+                raise HTTPException(404, "not found")
+            return FileResponse(WEB / "index.html", status_code=404)
     return app

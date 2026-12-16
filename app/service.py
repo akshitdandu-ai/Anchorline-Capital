@@ -27,6 +27,7 @@ from .news.sources import REGISTRY
 from .news.tickers import TickerResolver
 from .policy import Policy
 from .news import extra, linkcheck
+from .risk import looks_like_takeover_target
 from .policy_store import current_policy, ensure_baseline, sync_operator_defaults
 from .ranking import score_candidate
 from .rationale import build_entry_rationale
@@ -259,7 +260,8 @@ def evaluate_and_enter(rt: Runtime, s: Session, policy: Policy, version: int, no
         content, text = build_entry_rationale(ev, a, sc.score, sc.components, policy, mult)
         cands.append((Candidate(ticker=ev.ticker, sector=ev.sector, event_id=ev.id, opportunity_id=opp.id, score=sc.score, rationale=content,
                                 rationale_text=text, source_url=ev.canonical_url, source_reliability={ev.source_id: str(mult)},
-                               conviction=Decimal(str(a.confidence)), trust=trust), opp))
+                               conviction=Decimal(str(a.confidence)), trust=trust,
+                               takeover_target=looks_like_takeover_target(a.event_category, f"{ev.headline}. {a.summary}", a.company_name)), opp))
     s.commit()
     out["candidates"] = len(cands)
     for c, opp in sorted(cands, key=lambda x: x[0].score, reverse=True):
