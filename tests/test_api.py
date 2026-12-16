@@ -149,3 +149,39 @@ def test_missing_config_yields_503_not_crash(monkeypatch):
 
 def test_test_mail_requires_tick_secret_and_only_targets_own_mailbox(client):
     assert client.post("/internal/test-mail").status_code == 401
+
+
+
+@pytest.fixture()
+def open_client(tmp_path):
+    st = Settings(app_env="test", broker="fake", database_url=f"sqlite:///{tmp_path}/open.db", session_secret="x" * 32, tick_secret="t" * 32,
+                  control_sender="squad_1@pg27.mesaschool.co", trusted_authserv_ids=["mx.google.com"], dashboard_access="open")
+    mail = FakeMail()
+    rt = service.Runtime(settings=st, broker=FakeBroker(now=T0), llm=None, mail_in=mail, mail_out=mail, getter=None)
+    with TestClient(create_app(st, rt)) as c:
+        assert c.get("/readyz").status_code == 200
+        yield c
+
+
+def test_open_access_is_off_by_default(client):
+    assert client.get("/api/overview").status_code == 401
+    assert client.get("/api/me").status_code == 401
+
+
+def test_open_access_guest_views_are_read_only_and_never_admin(open_client):
+    c = open_client
+    me = c.get("/api/me").json()
+    assert me["role"] == "owner" and me["open_access"] is True
+    assert c.get("/api/owner").status_code == 200
+    assert c.get("/api/overview").status_code == 403                     # default guest is the owner view, not Karthik
+    h = {"x-anchorline-view": "investment_head"}
+    assert c.get("/api/overview", headers=h).status_code == 200
+    assert c.get("/api/system", headers=h).json()["emails"] == []        # no email metadata exposed
+    assert c.get("/api/me", headers={"x-anchorline-view": "admin"}).json()["role"] == "owner"   # cannot ask for admin
+    fams = c.get("/api/families").json()["families"]
+    fid = fams[0]["id"]
+    fv = c.get("/api/family", headers={"x-anchorline-view": f"family:{fid}"})
+    assert fv.status_code == 200
+    assert c.get("/api/family", headers={"x-anchorline-view": "family:does-not-exist"}).status_code == 403   # falls back to owner role
+    # guests cannot use the secret-guarded endpoints
+    assert c.post("/internal/tick").status_code == 401 and c.post("/internal/test-mail").status_code == 401

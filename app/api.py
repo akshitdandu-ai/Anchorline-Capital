@@ -123,7 +123,15 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
 
     @app.get("/api/me")
     def me(u: User = Depends(auth.current_user)):
-        return {"username": u.username, "display_name": u.display_name, "role": u.role, "family_id": u.family_id}
+        return {"username": u.username, "display_name": u.display_name, "role": u.role, "family_id": u.family_id, "open_access": u.id == "guest"}
+
+    @app.get("/api/families")
+    def families(u: User = Depends(auth.current_user)):
+        """Only for the open-access view picker. Real accounts never need it."""
+        if u.id != "guest":
+            raise HTTPException(403, "not available")
+        with db.session_scope() as s:
+            return {"families": [{"id": f.id, "name": f.name} for f in s.scalars(select(models.Family).order_by(models.Family.name))]}
 
     # ------------------------------------------------------------ Investment Head (Karthik) + admin: full evidence
     def ro(fn):
@@ -175,7 +183,8 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
     def system(u: User = full):
         with db.session_scope() as s:
             now = clock.utcnow()
-            return {"health": queries.health(s, now), "policy_history": queries.policy_history(s), "emails": queries.emails(s, 60),
+            return {"health": queries.health(s, now), "policy_history": queries.policy_history(s),
+                    "emails": [] if u.id == "guest" else queries.emails(s, 60),      # open access: no email metadata/bodies exposed
                     "jobs": [{"name": j.name, "key": j.run_key, "status": j.status, "due": j.due_at.isoformat(), "attempts": j.attempts, "error": j.last_error}
                              for j in s.scalars(select(models.Job).where(models.Job.name.notin_(("cycle", "mail"))).order_by(models.Job.due_at))],
                     "config": {"trading_mode": st.trading_mode, "broker_host": "paper-api.alpaca.markets", "market_data_feed": st.market_data_feed,

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from fastapi import Depends, HTTPException, Request
 
 from . import clock, db
+from . import models
 from .models import User, audit
 
 COOKIE = "anc_session"
@@ -82,17 +83,37 @@ def login(s, username: str, password: str, now: datetime) -> User | None:
     return None
 
 
+def _guest(request: Request) -> User | None:
+    """OPEN-ACCESS MODE (DASHBOARD_ACCESS=open): read-only, no passwords. The visitor picks a view via the x-anchorline-view header.
+    This is a deliberate owner decision and weakens role/family separation: anyone with the link can open any view. It can NEVER
+    yield the admin role, and no write endpoint accepts a guest."""
+    if getattr(request.app.state.settings, "dashboard_access", "login") != "open":
+        return None
+    v = (request.headers.get("x-anchorline-view") or "owner").strip()
+    if v == "investment_head":
+        return User(id="guest", username="guest", display_name="Open view: Investment Head", role="investment_head", family_id=None, password_hash="")
+    if v.startswith("family:"):
+        fam = v.split(":", 1)[1][:32]
+        with db.session_scope() as s:
+            f = s.get(models.Family, fam)
+            if f is not None:
+                return User(id="guest", username="guest", display_name=f"Open view: {f.name}", role="family_rep", family_id=f.id, password_hash="")
+    return User(id="guest", username="guest", display_name="Open view: Owner", role="owner", family_id=None, password_hash="")
+
+
 def current_user(request: Request) -> User:
     secret = request.app.state.settings.session_secret
     data = read_token(secret, request.cookies.get(COOKIE))
-    if not data:
-        raise HTTPException(401, "not signed in")
-    with db.session_scope() as s:
-        u = s.get(User, data["u"])
-        if u is None:
-            raise HTTPException(401, "not signed in")
-        s.expunge(u)
-        return u
+    if data:
+        with db.session_scope() as s:
+            u = s.get(User, data["u"])
+            if u is not None:
+                s.expunge(u)
+                return u
+    g = _guest(request)
+    if g is not None:
+        return g
+    raise HTTPException(401, "not signed in")
 
 
 def require(*roles: str):

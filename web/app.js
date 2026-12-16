@@ -22,7 +22,7 @@ const GLOSS = {
 };
 const ab = (t) => h("abbr", { title: GLOSS[t] || t }, t);
 async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: "same-origin", ...opts, headers: { "x-requested-with": "anchorline", "content-type": "application/json", ...(opts.headers || {}) } });
+  const r = await fetch(path, { credentials: "same-origin", ...opts, headers: { "x-requested-with": "anchorline", "content-type": "application/json", "x-anchorline-view": localStorage.getItem("anc_view") || "owner", ...(opts.headers || {}) } });
   if (r.status === 401 && !path.startsWith("/api/me") && !path.startsWith("/api/login")) { state.user = null; render(); throw new Error("signed out"); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
   return r.json();
@@ -165,7 +165,17 @@ async function render() {
   const items = NAV[state.user.role] || [];
   state.view = state.view && items.some(i => i[0] === state.view) ? state.view : items[0][0];
   nav.replaceChildren(...items.map(([k, label]) => h("button", { "aria-current": k === state.view ? "page" : null, onclick: () => { state.view = k; render(); } }, label)));
-  who.replaceChildren(h("span", { class: "muted" }, state.user.display_name + " "), h("button", { class: "btn", onclick: async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); state.user = null; render(); } }, "Sign out"));
+  if (state.user.open_access) {
+    const fams = (await api("/api/families").catch(() => ({ families: [] }))).families;
+    const cur = localStorage.getItem("anc_view") || "owner";
+    const sel = h("select", { "aria-label": "Choose which view to open", onchange: (e) => { localStorage.setItem("anc_view", e.target.value); state.user = null; state.view = null; render(); } },
+      h("option", { value: "owner" }, "Owner summary (plain language)"), h("option", { value: "investment_head" }, "Investment Head (full evidence and costs)"),
+      ...fams.map(f => h("option", { value: "family:" + f.id }, "Family: " + f.name)));
+    sel.value = cur;
+    who.replaceChildren(h("label", { class: "muted" }, "View: "), sel);
+  } else {
+    who.replaceChildren(h("span", { class: "muted" }, state.user.display_name + " "), h("button", { class: "btn", onclick: async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); state.user = null; render(); } }, "Sign out"));
+  }
   main.replaceChildren(h("p", { class: "muted" }, "Loading…"));
   try {
     main.replaceChildren(await VIEWS[state.view]());
@@ -175,8 +185,9 @@ async function render() {
         if (o.simulated) b.push(banner("warn", "SIMULATED DATA: figures come from a test fixture, not the Alpaca paper account."));
         if (o.portfolio.available && o.pilot.market_open && o.portfolio.age_seconds > 900) b.push(banner("warn", `Account data is ${Math.round(o.portfolio.age_seconds / 60)} minutes old during market hours. The scheduler may be down.`));
         if (o.health.open_incidents.length) b.push(banner("bad", `${o.health.open_incidents.length} open incident(s): ` + o.health.open_incidents.map(i => i.kind).join(", ")));
+        if (state.user.open_access) b.unshift(banner("warn", "Open access: this dashboard has no sign-in, so anyone with the link can open any view, including every family's share."));
         setBanners(b);
-      } else setBanners([]);
+      } else setBanners(state.user.open_access ? [banner("warn", "Open access: this dashboard has no sign-in, so anyone with the link can open any view, including every family's share.")] : []);
     } catch (e) { /* banners are best-effort */ }
   } catch (e) { main.replaceChildren(h("div", { class: "card" }, h("strong", { class: "neg" }, "Could not load this view: "), e.message)); }
   main.focus({ preventScroll: true });

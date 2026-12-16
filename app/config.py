@@ -32,6 +32,7 @@ class Settings:
     app_env: str = "production"
     database_url: str = "sqlite:///./anchorline.db"
     session_secret: str = ""
+    dashboard_access: str = "login"    # "login" (default, role-based) | "open" (read-only view picker, no passwords)
     tick_secret: str = ""
     tick_budget_seconds: int = 50
     trading_mode: str = "paper"
@@ -72,6 +73,7 @@ class Settings:
             app_env=_env("APP_ENV", "production"),
             database_url=_env("DATABASE_URL", "sqlite:///./anchorline.db"),
             session_secret=_env("SESSION_SECRET"),
+            dashboard_access="open" if _env("DASHBOARD_ACCESS").lower() == "open" else "login",
             tick_secret=_env("TICK_SECRET"),
             tick_budget_seconds=int(_env("TICK_BUDGET_SECONDS", "50")),
             trading_mode=_env("TRADING_MODE", "paper"),

@@ -16,7 +16,7 @@ Status: **T** = implemented and simulation-tested, **L** = needs live verificati
 | Missed sessions disclosed, never backfilled | `reports.gather`, `scheduler.plan_fixed` | `test_e2e` | T |
 | Policy changes from squad_1, authenticated, prospective | `mail/auth.py`, `mail/inbound.py`, `policy_store.py` | `test_mail` | T (L: real Gmail headers; no squad_1 mail exists in the connected mailbox yet) |
 | Other emails are not commands; injection/forgery safe | `mail/inbound.py` | `test_mail` | T |
-| Dashboards: Karthik / family (own share) / Anand | `api.py`, `web/` | `test_api`, browser check | T |
+| Dashboards: Karthik / family (own share) / Anand (**DEVIATION: owner chose open access, no passwords; see docs/DEPLOYMENT.md**) | `api.py`, `web/` | `test_api`, browser check | T |
 | Server-side family filtering | `queries.family_view`, `api.family` | `test_api` | T |
 | Daily costs, unknown ≠ 0 | `queries.costs`, `analyst` cost events | `test_analyst`, `test_e2e` | T (hosting/email unknown unless configured) |
 | No fake data; fixtures labelled | `snapshots.source`, banners | `test_api` | T |
