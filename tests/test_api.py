@@ -138,3 +138,10 @@ def test_no_user_created_without_env_password(tmp_path, monkeypatch):
         assert c.get("/readyz").status_code == 200
         with db.session_scope() as s:
             assert s.query(models.User).count() == 0
+
+
+def test_missing_config_yields_503_not_crash(monkeypatch):
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+    monkeypatch.setenv("APP_ENV", "production")
+    r = TestClient(create_app()).get("/healthz")
+    assert r.status_code == 503 and r.json()["trading"] == "disabled"

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, text
 
 from . import auth, bootstrap, clock, db, models, queries, scheduler
-from .config import Settings
+from .config import ConfigError, Settings
 from .models import Snapshot, User
 
 log = logging.getLogger("anchorline.api")
@@ -27,7 +27,19 @@ class LoginIn(BaseModel):
 
 
 def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
-    st = settings or Settings.from_env()
+    if settings is None:
+        try:
+            st = Settings.from_env()
+        except ConfigError as ex:      # fail closed but stay observable: 503 with a secret-free reason, trading disabled
+            bad = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+            msg = str(ex)
+
+            @bad.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
+            def misconfigured(path: str = ""):
+                return JSONResponse({"ok": False, "error": "service is not configured", "detail": msg, "trading": "disabled"}, status_code=503)
+            return bad
+    else:
+        st = settings
     app = FastAPI(title="Anchorline Capital pilot (PAPER TRADING)", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = st
     app.state.runtime = runtime
