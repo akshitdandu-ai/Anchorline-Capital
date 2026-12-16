@@ -103,3 +103,21 @@ def session_scope() -> Iterator[Session]:
         raise
     finally:
         s.close()
+
+
+PG_AUDIT_GUARD = [
+    """CREATE OR REPLACE FUNCTION audit_events_immutable() RETURNS trigger AS $$
+       BEGIN RAISE EXCEPTION 'audit_events is append-only'; END; $$ LANGUAGE plpgsql""",
+    "DROP TRIGGER IF EXISTS audit_events_no_change ON audit_events",
+    """CREATE TRIGGER audit_events_no_change BEFORE UPDATE OR DELETE ON audit_events
+       FOR EACH ROW EXECUTE FUNCTION audit_events_immutable()""",
+]
+
+
+def install_pg_guards(engine) -> None:
+    """Database-level append-only protection for the audit table (Postgres only; SQLite relies on the ORM guard)."""
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as c:
+        for stmt in PG_AUDIT_GUARD:
+            c.exec_driver_sql(stmt)

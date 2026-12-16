@@ -50,6 +50,7 @@ def create_app(settings: Settings | None = None, runtime=None) -> FastAPI:
             return
         db.init_engine(st.database_url)
         models.Base.metadata.create_all(db.get_engine())
+        db.install_pg_guards(db.get_engine())
         with db.session_scope() as s:
             bootstrap.seed_families(s)
             bootstrap.seed_users(s)

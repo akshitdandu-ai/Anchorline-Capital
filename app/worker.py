@@ -25,6 +25,7 @@ def main() -> None:
     st = Settings.from_env()
     db.init_engine(st.database_url)
     models.Base.metadata.create_all(db.get_engine())
+    db.install_pg_guards(db.get_engine())
     rt = build_runtime(st)
     signal.signal(signal.SIGTERM, _sig)
     signal.signal(signal.SIGINT, _sig)
