@@ -1,0 +1,198 @@
+"""Read models for dashboards and reports. No fabricated numbers: missing/unknown stays None/'unknown'."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import clock
+from .config import INITIAL_CAPITAL
+from .models import (CostEvent, Email, EventAnalysis, FamilyAllocation, Family, Fill, Heartbeat, LearningHistory, NewsEvent, NewsSource,
+                     Opportunity, PolicyVersion, RiskIncident, Snapshot, SourceStat, Trade, TradeRationale)
+
+D = Decimal
+ZERO = D(0)
+
+
+def _s(x):
+    return None if x is None else str(x)
+
+
+def latest_snapshot(s: Session) -> Snapshot | None:
+    return s.scalars(select(Snapshot).order_by(Snapshot.taken_at.desc())).first()
+
+
+def portfolio(s: Session, now: datetime) -> dict:
+    snap = latest_snapshot(s)
+    if snap is None:
+        return {"available": False, "reason": "no broker snapshot yet", "initial_capital": str(INITIAL_CAPITAL)}
+    pnl = snap.equity - INITIAL_CAPITAL
+    first_today = s.scalars(select(Snapshot).where(Snapshot.session_date == snap.session_date).order_by(Snapshot.taken_at)).first()
+    prev = s.scalars(select(Snapshot).where(Snapshot.session_date < (snap.session_date or "")).order_by(Snapshot.taken_at.desc())).first()
+    day_base = prev.equity if prev else INITIAL_CAPITAL
+    return {"available": True, "as_of": snap.taken_at.isoformat(), "age_seconds": int((now - snap.taken_at).total_seconds()),
+            "source": snap.source, "initial_capital": str(INITIAL_CAPITAL), "equity": str(snap.equity), "cash": str(snap.cash),
+            "long_market_value": str(snap.long_market_value), "pnl": str(pnl), "pnl_pct": str((pnl / INITIAL_CAPITAL * 100).quantize(D("0.01"))),
+            "day_pnl": str(snap.equity - day_base),
+            "exposure_pct": str((snap.long_market_value / snap.equity * 100).quantize(D("0.01"))) if snap.equity else None,
+            "positions": snap.positions, "_first_today": bool(first_today)}
+
+
+def _rationale(s: Session, trade_id: str, kind="entry") -> TradeRationale | None:
+    return s.scalars(select(TradeRationale).where(TradeRationale.trade_id == trade_id, TradeRationale.kind == kind).order_by(TradeRationale.created_at)).first()
+
+
+def trade_row(s: Session, t: Trade, full: bool = True) -> dict:
+    r = _rationale(s, t.id, "entry")
+    x = _rationale(s, t.id, "exit")
+    ev = s.get(NewsEvent, t.event_id) if t.event_id else None
+    row = {"id": t.id, "ticker": t.ticker, "state": t.state, "quarantined": t.quarantined, "entry_session": t.entry_session,
+           "exit_deadline_session": t.exit_deadline_session, "entry_qty": _s(t.entry_qty), "entry_avg_price": _s(t.entry_avg_price),
+           "entry_at": t.entry_at.isoformat() if t.entry_at else None, "exit_qty": _s(t.exit_qty), "exit_avg_price": _s(t.exit_avg_price),
+           "exit_at": t.exit_at.isoformat() if t.exit_at else None, "exit_reason": t.exit_reason, "net_pnl": _s(t.net_pnl),
+           "return_pct": _s(t.return_pct), "fees": _s(t.fees), "policy_version": t.policy_version}
+    if full:
+        row.update({"entry_rationale": r.text if r else None, "entry_rationale_detail": r.content if r else None,
+                    "exit_rationale": x.text if x else None, "source_url": (r.source_url if r else None) or (ev.canonical_url if ev else None),
+                    "news_headline": ev.headline if ev else None, "source_reliability": r.source_reliability if r else None,
+                    "outcome": t.outcome})
+    return row
+
+
+def trades(s: Session, limit: int = 200, full: bool = True) -> list[dict]:
+    rows = s.scalars(select(Trade).where(Trade.state.notin_(("rejected",))).order_by(Trade.created_at.desc()).limit(limit)).all()
+    return [trade_row(s, t, full) for t in rows]
+
+
+def round_trips(s: Session) -> dict:
+    closed = s.scalars(select(Trade).where(Trade.state == "closed", Trade.quarantined == False)).all()   # noqa: E712
+    wins = sum(1 for t in closed if (t.return_pct or 0) > 0)
+    losses = sum(1 for t in closed if (t.return_pct or 0) < 0)
+    return {"completed": len(closed), "target": 20, "wins": wins, "losses": losses, "flat": len(closed) - wins - losses,
+            "note": "20 is an aspiration; the system never forces trades to reach it."}
+
+
+def decisions(s: Session, limit: int = 200) -> list[dict]:
+    out = []
+    for o in s.scalars(select(Opportunity).order_by(Opportunity.created_at.desc()).limit(limit)):
+        ev = s.get(NewsEvent, o.event_id)
+        out.append({"at": o.created_at.isoformat(), "session": o.session_date, "ticker": o.ticker, "decision": o.decision, "score": _s(o.score),
+                    "reasons": o.reasons, "headline": ev.headline if ev else None, "source_url": ev.canonical_url if ev else None})
+    return out
+
+
+def rejected_news_summary(s: Session, since: datetime) -> list[dict]:
+    rows = s.execute(select(NewsEvent.reject_reason, func.count()).where(NewsEvent.fetched_at >= since, NewsEvent.reject_reason.is_not(None))
+                     .group_by(NewsEvent.reject_reason).order_by(func.count().desc()).limit(8)).all()
+    return [{"reason": r, "count": c} for r, c in rows]
+
+
+def sources(s: Session) -> list[dict]:
+    out = []
+    for src in s.scalars(select(NewsSource)):
+        st = s.get(SourceStat, src.id)
+        out.append({"id": src.id, "name": src.name, "category": src.category, "prior_reliability": _s(src.base_reliability), "status": src.status,
+                    "last_success_at": src.last_success_at.isoformat() if src.last_success_at else None, "last_error": src.last_error,
+                    "learned": {"multiplier": _s(st.multiplier), "observations": _s(st.observations), "trades": st.trades_attributed,
+                                "wins": st.wins, "losses": st.losses, "inconclusive": st.inconclusive} if st else None})
+    return out
+
+
+def learning_history(s: Session, limit: int = 100) -> list[dict]:
+    return [{"at": h.created_at.isoformat(), "source": h.source_id, "trade_id": h.trade_id, "attribution": _s(h.attribution),
+             "before": h.before, "after": h.after, "reason": h.reason} for h in s.scalars(select(LearningHistory).order_by(LearningHistory.created_at.desc()).limit(limit))]
+
+
+def costs(s: Session) -> dict:
+    rows = s.scalars(select(CostEvent).order_by(CostEvent.day)).all()
+    by: dict[tuple[str, str], dict] = {}
+    for c in rows:
+        d = by.setdefault((c.day, c.provider), {"day": c.day, "provider": c.provider, "amount_usd": ZERO, "unknown_items": 0, "bases": set(), "units": ZERO})
+        if c.amount_usd is None:
+            d["unknown_items"] += 1
+        else:
+            d["amount_usd"] += c.amount_usd
+        d["units"] += c.units or ZERO
+        d["bases"].add(c.basis)
+    lines = [{"day": v["day"], "provider": v["provider"], "known_usd": str(v["amount_usd"]), "unknown_items": v["unknown_items"],
+              "units": str(v["units"]), "basis": sorted(v["bases"])} for v in by.values()]
+    known = sum((v["amount_usd"] for v in by.values()), ZERO)
+    unknown_n = sum(v["unknown_items"] for v in by.values())
+    return {"lines": lines, "known_total_usd": str(known), "unknown_items": unknown_n,
+            "note": "Totals include only costs with a known or estimated USD amount. 'unknown' means no price was configured, NOT zero. Hosting/email are unknown unless configured."}
+
+
+def health(s: Session, now: datetime) -> dict:
+    hb = {h.component: {"at": h.at.isoformat(), "age_seconds": int((now - h.at).total_seconds()), "detail": h.detail} for h in s.scalars(select(Heartbeat))}
+    inc = s.scalars(select(RiskIncident).where(RiskIncident.resolved_at.is_(None)).order_by(RiskIncident.started_at.desc())).all()
+    snap = latest_snapshot(s)
+    return {"heartbeats": hb, "open_incidents": [{"id": i.id, "kind": i.kind, "severity": i.severity, "detail": i.detail, "since": i.started_at.isoformat()} for i in inc],
+            "last_snapshot_age_seconds": int((now - snap.taken_at).total_seconds()) if snap else None,
+            "sources": [{"id": x["id"], "status": x["status"], "last_success_at": x["last_success_at"]} for x in sources(s)]}
+
+
+def policy_history(s: Session) -> list[dict]:
+    return [{"version": p.version, "source": p.source, "effective_at": p.effective_at.isoformat(), "sender": p.sender, "diff": p.diff, "status": p.status,
+             "email_id": p.email_id} for p in s.scalars(select(PolicyVersion).order_by(PolicyVersion.version.desc()))]
+
+
+def emails(s: Session, limit: int = 100) -> list[dict]:
+    return [{"id": e.id, "direction": e.direction, "at": e.created_at.isoformat(), "kind": e.kind, "subject": e.subject, "to": e.to_addr, "from": e.from_addr,
+             "status": e.status, "auth": e.auth_result, "outcome": e.outcome, "provider_receipt": e.provider_receipt, "attempts": e.attempts,
+             "receipt_meaning": "accepted by the mail provider; delivery to the inbox is not confirmed" if e.direction == "out" and e.status == "accepted" else None}
+            for e in s.scalars(select(Email).order_by(Email.created_at.desc()).limit(limit))]
+
+
+# ------------------------------------------------------------------ families
+def family_share(s: Session, family_id: str) -> dict | None:
+    fam = s.get(Family, family_id)
+    alloc = s.scalars(select(FamilyAllocation).where(FamilyAllocation.family_id == family_id).order_by(FamilyAllocation.effective_from.desc())).first()
+    if fam is None or alloc is None:
+        return None
+    return {"family": fam.name, "share_pct": alloc.share_pct, "illustrative": alloc.illustrative, "note": alloc.note}
+
+
+def family_view(s: Session, family_id: str, now: datetime) -> dict:
+    """Server-side filtered: only this family's proportional share. Other families' data never enters the response."""
+    share = family_share(s, family_id)
+    p = portfolio(s, now)
+    if share is None:
+        return {"available": False, "reason": "no allocation configured for this family"}
+    if not p["available"]:
+        return {"available": False, "reason": p["reason"], "family": share["family"]}
+    f = share["share_pct"] / D(100)
+    cap = INITIAL_CAPITAL * f
+
+    def scale(x):
+        return str((D(x) * f).quantize(D("0.01")))
+    return {"available": True, "family": share["family"], "share_pct": str(share["share_pct"]), "allocation_is_illustrative": share["illustrative"],
+            "allocation_note": share["note"] or ("ILLUSTRATIVE equal split for display only; not an agreed allocation." if share["illustrative"] else None),
+            "initial_capital": str(cap.quantize(D("0.01"))), "equity": scale(p["equity"]), "cash": scale(p["cash"]), "pnl": scale(p["pnl"]),
+            "pnl_pct": p["pnl_pct"], "day_pnl": scale(p["day_pnl"]), "as_of": p["as_of"], "age_seconds": p["age_seconds"],
+            "positions": [{"symbol": x["symbol"], "qty": str((D(x["qty"]) * f).quantize(D("0.0001"))), "market_value": scale(x["mv"])} for x in p["positions"]],
+            "trades": [{k: tr[k] for k in ("ticker", "state", "entry_session", "exit_deadline_session", "entry_avg_price", "exit_avg_price", "return_pct", "exit_reason",
+                                           "entry_rationale", "source_url", "news_headline")}
+                       | {"net_pnl_share": scale(tr["net_pnl"]) if tr["net_pnl"] is not None else None} for tr in trades(s, 100)],
+            "no_internal_costs_or_other_families": True}
+
+
+def plain_summary(s: Session, now: datetime) -> dict:
+    p = portfolio(s, now)
+    rt = round_trips(s)
+    open_n = s.scalar(select(func.count()).select_from(Trade).where(Trade.state.in_(("open", "exit_pending"))))
+    last = s.scalars(select(Trade).where(Trade.state == "closed").order_by(Trade.exit_at.desc())).first()
+    sentences = []
+    if p["available"]:
+        word = "up" if D(p["pnl"]) > 0 else "down" if D(p["pnl"]) < 0 else "flat"
+        sentences.append(f"The pretend $100,000 account is worth ${D(p['equity']):,.2f} ({word} ${abs(D(p['pnl'])):,.2f}, {p['pnl_pct']}%). No real money is involved.")
+    else:
+        sentences.append("No account reading has been recorded yet, so there is no value to report.")
+    sentences.append(f"{rt['completed']} trade(s) completed so far (wins {rt['wins']}, losses {rt['losses']}). The aim is 20, but the system never forces trades to hit a number.")
+    sentences.append(f"{open_n} position(s) are open right now; each must be sold within 3 trading days.")
+    if last:
+        sentences.append(f"Most recent completed trade: {last.ticker}, {last.return_pct:.2f}% ({last.exit_reason}).")
+    inc = s.scalars(select(RiskIncident).where(RiskIncident.resolved_at.is_(None))).all()
+    sentences.append("Safety checks: " + ("no open problems." if not inc else f"{len(inc)} open problem(s) need attention: " + "; ".join(i.kind for i in inc)))
+    return {"sentences": sentences, "as_of": p.get("as_of"), "stale": p.get("age_seconds") is None or (p.get("age_seconds") or 0) > 3600}

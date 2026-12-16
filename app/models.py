@@ -330,6 +330,14 @@ class Job(Base):
     finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
+class Lock(Base):
+    """Lease lock: serialises the decision engine across overlapping ticks/workers."""
+    __tablename__ = "locks"
+    name: Mapped[str] = mapped_column(String(48), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column()
+
+
 class Heartbeat(Base):
     __tablename__ = "heartbeats"
     component: Mapped[str] = mapped_column(String(32), primary_key=True)

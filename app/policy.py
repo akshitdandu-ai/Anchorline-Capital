@@ -44,7 +44,7 @@ class Policy(BaseModel):
     entry_order_ttl_minutes: int = 10               # cancel unfilled entry orders after this long
     exit_order_ttl_minutes: int = 3                 # re-price unfilled exit orders after this long
     # signal quality
-    min_score: Decimal = Decimal("0.70")
+    min_score: Decimal = Decimal("0.60")   # UNCALIBRATED judgement: score = weighted components x source multiplier x freshness; tune only with outcome data
     min_source_multiplier: Decimal = Decimal("0")   # "minimum source reliability" threshold
     event_max_age_hours: int = 24
     max_gap_pct: Decimal = Decimal("6")
