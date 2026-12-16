@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from . import clock, service
 from .models import Job, Lock, audit
-from .policy_store import current_policy
+from .policy_store import current_policy, sync_operator_defaults
 from .reports import send_report
 
 log = logging.getLogger("anchorline.sched")
@@ -75,6 +75,8 @@ def reconcile_pending(s: Session, pol, today: date) -> None:
 
 
 def plan_fixed(s: Session, now: datetime) -> None:
+    sync_operator_defaults(s, now)            # before planning, so reports follow the operator window even outside market hours
+    s.commit()
     pol, _ = current_policy(s)
     today = clock.to_ny(now).date()
     reconcile_pending(s, pol, today)
