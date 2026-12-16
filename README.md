@@ -20,9 +20,9 @@ variables are set; see `docs/DEPLOYMENT.md`.
 | Alpaca adapter, EDGAR/Fed/Alpaca-news live fetch, Anthropic call, SMTP/IMAP | **unverified live** (credentials/network needed) |
 | Postgres append-only trigger for audit table, migrations tool (Alembic) | not done (schema is created at startup) |
 
-Known timing fact: the pilot began on 14 Dec 2026, before this build existed. Sessions 14 and 15 Dec are missed and
-are disclosed in the daily report, never backfilled. 20 round trips is unlikely in the remaining sessions; the system
-never forces trades.
+Timing: the pilot window is 16–23 Dec 2026 (see docs/DEPLOYMENT.md, "Alignment with the reference build"). The system went live on
+16 Dec 2026, so the first session is covered from go-live; sessions are never backfilled. 20 round trips is unlikely in six
+sessions; the system never forces trades.
 
 Docs: `docs/ARCHITECTURE.md`, `docs/TRADING_AND_RISK.md`, `docs/DEPLOYMENT.md`, `docs/TESTING.md`.
 
