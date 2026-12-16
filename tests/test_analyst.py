@@ -80,9 +80,12 @@ def test_validation_rejects_unsupported_output(session, over, why):
         assert not r.ok and why in r.reason
 
 
-def test_official_claim_on_non_official_source_rejected(session):
+def test_official_claim_on_non_official_source_is_corrected_not_trusted(session):
+    """The model's self-report is overridden by the source type (it used to reject the whole analysis, wasting the call)."""
     ev = mk_event(session, kind="original")
-    assert "official" in validate(good(), ev).reason
+    r = validate(good(), ev)
+    assert r.ok and r.analysis.official_disclosure is False
+    assert validate(good(), mk_event(session, url="https://www.sec.gov/x/2")).analysis.official_disclosure is True    # a real filing keeps its flag
 
 
 @pytest.mark.parametrize("exc", [RuntimeError("down"), ValueError("bad json")])

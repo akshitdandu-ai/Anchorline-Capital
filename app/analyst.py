@@ -58,6 +58,7 @@ Rules:
 - evidence_excerpt MUST be copied verbatim (exact words) from the document and must support the main claim.
 - A positive headline is not automatically bullish. Consider guidance, price paid, expectations and whether it is already priced in.
 - It is correct and expected to conclude actionable=false (unconfirmed, ambiguous, immaterial, already priced in, negative, unclear mechanism).
+- official_disclosure is true ONLY if the document is itself a company filing or a regulator's own release (for example an SEC filing). News articles, wire stories and press coverage are NOT official disclosures: set it to false.
 - ticker must be the ticker given to you. confidence, materiality, surprise are numbers from 0 to 1.
 Return only the JSON object that matches the schema."""
 
@@ -145,7 +146,7 @@ def validate(raw: dict, ev: NewsEvent) -> AnalysisResult:
     if len(_norm(a.evidence_excerpt)) < 20 or _norm(a.evidence_excerpt) not in source_text:
         return AnalysisResult(False, None, "evidence excerpt not found verbatim in source")
     if a.official_disclosure and ev.kind != "official_disclosure":
-        return AnalysisResult(False, None, "model claimed official disclosure for non-official source")
+        a.official_disclosure = False      # the source type decides, not the model: a news story is never "official"; ranking already keys off ev.kind
     if not 1 <= a.expiry_hours <= 72:
         return AnalysisResult(False, None, "expiry out of range")
     if a.actionable and not a.confirmed:
