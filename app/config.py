@@ -73,7 +73,7 @@ class Settings:
             tick_secret=_env("TICK_SECRET"),
             tick_budget_seconds=int(_env("TICK_BUDGET_SECONDS", "50")),
             trading_mode=_env("TRADING_MODE", "paper"),
-            alpaca_base_url=_env("ALPACA_BASE_URL", f"https://{PAPER_HOST}").rstrip("/"),
+            alpaca_base_url=_env("ALPACA_BASE_URL", f"https://{PAPER_HOST}").rstrip("/").removesuffix("/v2"),   # adapter adds /v2 itself
             alpaca_data_url=_env("ALPACA_DATA_URL", f"https://{DATA_HOST}").rstrip("/"),
             alpaca_key_id=_env("ALPACA_KEY_ID"),
             alpaca_secret_key=_env("ALPACA_SECRET_KEY"),
